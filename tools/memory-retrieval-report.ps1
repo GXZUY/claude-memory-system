@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Root = (Join-Path $env:USERPROFILE '.claude\memory'),
+    [string]$Root = 'C:\Users\xu\.claude\memory',
     [int]$Days = 7,
     [int]$TopNodes = 10
 )
@@ -134,7 +134,9 @@ for ($i = 0; $i -lt $nodes.Count; $i++) {
 $pairs = @($pairs | Sort-Object Sim -Descending | Select-Object -First 10)
 
 $stale = @($nodes | Where-Object {
-    (-not $_.Verified) -or ($_.Verified -lt (Get-Date).AddDays(-90))
+    # last_verified 是人工验证时间；缺失时退回文件修改时间，避免把刚写入的节点误报为 90 天未验证
+    $lastTouched = if ($_.Verified) { $_.Verified } else { $_.Modified }
+    $lastTouched -lt (Get-Date).AddDays(-90)
 } | Sort-Object Modified | Select-Object -First 10)
 
 $oversized = @($nodes | Where-Object { $_.Size -gt 4096 -or $_.Links -gt 9 })
@@ -189,13 +191,13 @@ if ($pairs.Count -eq 0) {
     foreach ($p in $pairs) { $report.Add("- $($p.A) ↔ $($p.B)（$($p.Sim)）：$($p.APath) / $($p.BPath)") }
 }
 $report.Add('')
-$report.Add('### 过期节点（90 天未验证）')
+$report.Add('### 过期节点（90 天未验证且未更新）')
 $report.Add('')
 if ($stale.Count -eq 0) {
     $report.Add('- 无')
 } else {
     foreach ($n in $stale) {
-        $v = if ($n.Verified) { $n.Verified.ToString('yyyy-MM-dd') } else { '无 last_verified' }
+        $v = if ($n.Verified) { $n.Verified.ToString('yyyy-MM-dd') } else { '无 last_verified，文件修改于 ' + $n.Modified.ToString('yyyy-MM-dd') }
         $report.Add("- $($n.Name)（$($n.Rel)）：$v")
     }
 }
