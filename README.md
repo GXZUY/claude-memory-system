@@ -37,23 +37,23 @@ Claude Code 每次会话都是新的上下文。把所有历史塞进去，会�
 ```mermaid
 flowchart TD
     subgraph SessionStart
-        SS[SessionStart hook] --> IDX[注入 MEMORY.md 索引]
-        SS --> ST[注入 HANDOFF / LAST_SESSION 状态摘要]
+        SS["SessionStart hook"] --> IDX["注入 MEMORY.md 索引"]
+        SS --> ST["注入 HANDOFF、LAST_SESSION 状态摘要"]
     end
 
-    IDX --> Q[用户提问]
-    Q --> RET[memory-retrieve.ps1]
-    RET --> CAND[候选节点 + confidence]
-    CAND --> VERIFY[回源验证文件]
-    VERIFY --> ACT[执行 / 回答]
+    IDX --> Q["用户提问"]
+    Q --> RET["memory-retrieve.ps1"]
+    RET --> CAND["候选节点与 confidence"]
+    CAND --> VERIFY["回源验证文件"]
+    VERIFY --> ACT["执行或回答"]
 
     subgraph SessionEnd
-        SE[SessionEnd hook] --> ARCH[归档 sessions/]
-        SE --> LAST[更新 LAST_SESSION / INDEX / HEALTH]
-        SE --> MAINT[备份 / lint / 报告 / Hebbian / 保留分]
+        SE["SessionEnd hook"] --> ARCH["归档 sessions"]
+        SE --> LAST["更新 LAST_SESSION、INDEX、HEALTH"]
+        SE --> MAINT["备份、lint、报告、Hebbian、保留分"]
     end
 
-    ARCH --> SEM[人工 / 助手提炼语义节点]
+    ARCH --> SEM["人工或助手提炼语义节点"]
     SEM --> IDX
 ```
 
@@ -61,23 +61,23 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    Q[查询] --> T[分词 + 同义词]
-    T --> IDF[IDF 词项打分]
-    IDF --> PRIOR[先验 + 价值权重 + 树路由]
-    PRIOR --> GRAPH[图扩散 1-2 跳]
-    GRAPH --> RANK[排序 + confidence]
-    RANK --> OUT[top-k 候选]
+    Q["查询"] --> T["分词与同义词"]
+    T --> IDF["IDF 词项打分"]
+    IDF --> PRIOR["先验、价值权重、树路由"]
+    PRIOR --> DIFFUSE["图扩散 1 至 2 跳"]
+    DIFFUSE --> RANK["排序与 confidence"]
+    RANK --> OUT["top-k 候选"]
 ```
 
 ### 神经元启发层
 
 ```mermaid
 flowchart LR
-    SEED[种子节点 top 8] -->|activation x weight x 0.3| H1[1 跳邻居]
-    H1 -->|阈值 0.02 / 扇出 8| H2[2 跳邻居]
-    H1 --> MERGE[合并激活值]
+    SEED["种子节点 top 8"] -->|"激活值 x 权重 x 0.3"| H1["1 跳邻居"]
+    H1 -->|"阈值 0.02、扇出 8"| H2["2 跳邻居"]
+    H1 --> MERGE["合并激活值"]
     H2 --> MERGE
-    MERGE --> RERANK[重排]
+    MERGE --> RERANK["重排"]
 ```
 
 ## 核心设计
