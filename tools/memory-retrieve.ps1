@@ -1,0 +1,626 @@
+﻿param(
+    [Parameter(Mandatory = $true)][string]$Query,
+    [int]$Top = 5,
+    [double]$MinRelevance = 0,
+    [ValidateSet('custom', 'bm25')][string]$Scorer = 'custom',
+    [string]$Root = (Join-Path $env:USERPROFILE '.claude\memory'),
+    [switch]$NoLog,
+    [switch]$Json,
+    [switch]$Strict,
+    [switch]$NoLineGate,
+    # ---- 本地 embedding 重排（B2 PoC，默认关闭）----
+    [switch]$Rerank,
+    [int]$RerankCandidates = 12,
+    [ValidateRange(0.0, 1.0)][double]$RerankBlend = 0,
+    [string]$EmbedModel = 'bge-m3',
+    [string]$OllamaHost = 'http://127.0.0.1:11434',
+    # ---- 神经元启发层：synapses 扩散（按设计默认开启）----
+    [bool]$Graph = $true,
+    [int]$GraphSeeds = 8,
+    [ValidateRange(1, 2)][int]$GraphHops = 1,
+    [int]$GraphFanout = 8,
+    [ValidateRange(0.0, 1.0)][double]$GraphMinActivation = 0.02,
+    [ValidateRange(0.0, 1.0)][double]$GraphDecay = 0.3,
+    # ---- 价值权重打分（默认开启）----
+    [bool]$ValueWeights = $true,
+    [ValidateRange(0.0, 2.0)][double]$ValueScale = 0.3,
+    # ---- 树形索引软路由（默认开启，不硬剪枝）----
+    [bool]$TreeBoost = $true,
+    [ValidateRange(0.0, 2.0)][double]$TreeBoostScale = 0.3,
+    [switch]$IncludePrivate
+)
+
+$ErrorActionPreference = 'Stop'
+$mem = $Root
+$retrievalSw = [Diagnostics.Stopwatch]::StartNew()
+
+# 同义词表放在 UTF-8 JSON 中，避免 Windows PowerShell 5.1 对中文脚本常量的编码问题
+$synPath = Join-Path $PSScriptRoot 'memory-synonyms.json'
+$Synonyms = $null
+if (Test-Path -LiteralPath $synPath) {
+    $Synonyms = ([IO.File]::ReadAllText($synPath, [Text.Encoding]::UTF8)) | ConvertFrom-Json
+}
+$domains = @('projects', 'environment', 'preferences', 'reference', 'runbooks')
+
+$files = @()
+foreach ($d in $domains) {
+    $p = Join-Path $mem $d
+    if (Test-Path -LiteralPath $p) {
+        $files += Get-ChildItem -LiteralPath $p -Recurse -File -Filter '*.md' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne 'INDEX.md' }
+    }
+}
+
+function Get-QueryTerms([string]$q) {
+    $terms = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches($q, '[A-Za-z][A-Za-z0-9_.-]{1,}')) {
+        $terms.Add($m.Value.ToLower())
+    }
+    foreach ($m in [regex]::Matches($q, '[\u4e00-\u9fff]+')) {
+        $s = $m.Value
+        # \u53bb\u6389\u4e24\u7aef\u7684\u865a\u8bcd\uff0c\u907f\u514d\u201c\u7684\u8def\u5f84\u201d\u8fd9\u7c7b\u6574\u4f53\u8bcd\u541e\u6389\u201c\u8def\u5f84\u201d
+        $stopChars = [regex]::Unescape('\u7684\u4e86\u662f\u5417\u5462\u5427\u554a\u5440')
+        $s = $s.Trim($stopChars.ToCharArray())
+        if (-not $s) { continue }
+        if ($s.Length -eq 2) {
+            $terms.Add($s)
+        } elseif ($s.Length -eq 3) {
+            # \u4e09\u5b57\u8bcd\u4e5f\u8865\u4e8c\u5143\u7ec4\uff0c\u907f\u514d\u201c\u7684\u8def\u5f84\u201d\u8fd9\u7c7b\u6574\u4f53\u8bcd\u541e\u6389\u201c\u8def\u5f84\u201d
+            $terms.Add($s)
+            for ($i = 0; $i -le $s.Length - 2; $i++) { $terms.Add($s.Substring($i, 2)) }
+        } elseif ($s.Length -gt 3) {
+            for ($i = 0; $i -le $s.Length - 2; $i++) { $terms.Add($s.Substring($i, 2)) }
+            for ($i = 0; $i -le $s.Length - 3; $i++) { $terms.Add($s.Substring($i, 3)) }
+        } else {
+            $terms.Add($s)
+        }
+    }
+    # \u901a\u7528\u540c\u4e49\u8bcd/\u522b\u540d\u6269\u5c55\uff08\u4ece memory-synonyms.json \u8bfb\u53d6\uff09
+    if ($Synonyms) {
+        foreach ($p in $Synonyms.single.PSObject.Properties) {
+            if ($q.Contains($p.Name)) {
+                foreach ($v in @($p.Value)) { $terms.Add([string]$v) }
+            }
+        }
+        foreach ($p in $Synonyms.phrase.PSObject.Properties) {
+            if ($q.Contains($p.Name)) {
+                foreach ($v in @($p.Value)) { $terms.Add([string]$v) }
+            }
+        }
+    }
+    return ($terms | Select-Object -Unique)
+}
+
+function Get-TermFreq([string]$text, [string]$term) {
+    if (-not $text -or -not $term) { return 0 }
+    $count = 0
+    $idx = 0
+    while ($true) {
+        $idx = $text.IndexOf($term, $idx, [StringComparison]::OrdinalIgnoreCase)
+        if ($idx -lt 0) { break }
+        $count++
+        $idx += $term.Length
+    }
+    return $count
+}
+
+# ---- 本地 embedding 重排辅助（Ollama /api/embed）----
+$embedCacheDir = Join-Path $PSScriptRoot 'embed-cache'
+
+function Get-EmbeddingCacheKey($doc) {
+    $s = '{0}|{1}|{2}|{3}' -f $EmbedModel, $doc.File.FullName, $doc.File.LastWriteTimeUtc.Ticks, $doc.File.Length
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($s))
+    } finally { $sha.Dispose() }
+    return ([BitConverter]::ToString($hash) -replace '-', '').ToLower() + '.bin'
+}
+
+function Read-EmbeddingCache($key) {
+    $p = Join-Path $embedCacheDir $key
+    if (-not (Test-Path -LiteralPath $p)) { return $null }
+    $bytes = [IO.File]::ReadAllBytes($p)
+    if ($bytes.Length -eq 0 -or ($bytes.Length % 8) -ne 0) { return $null }
+    $vec = New-Object 'double[]' ($bytes.Length / 8)
+    [Buffer]::BlockCopy($bytes, 0, $vec, 0, $bytes.Length)
+    return ,$vec
+}
+
+function Write-EmbeddingCache($key, $vec) {
+    if (-not (Test-Path -LiteralPath $embedCacheDir)) {
+        New-Item -ItemType Directory -Force -Path $embedCacheDir | Out-Null
+    }
+    $bytes = New-Object 'byte[]' ($vec.Length * 8)
+    [Buffer]::BlockCopy($vec, 0, $bytes, 0, $bytes.Length)
+    [IO.File]::WriteAllBytes((Join-Path $embedCacheDir $key), $bytes)
+}
+
+function Get-EmbeddingText($doc) {
+    $t = $doc.Name + "`n" + $doc.Desc + "`n" + $doc.Body
+    if ($t.Length -gt 4000) { $t = $t.Substring(0, 4000) }
+    return $t
+}
+
+function Get-Embeddings([string[]]$texts) {
+    if (-not $texts -or @($texts).Count -eq 0) { return @() }
+    $payload = @{ model = $EmbedModel; input = @($texts) } | ConvertTo-Json -Depth 5 -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+    try {
+        $resp = Invoke-RestMethod -Uri ($OllamaHost.TrimEnd('/') + '/api/embed') -Method Post -Body $bytes -ContentType 'application/json; charset=utf-8' -TimeoutSec 120
+    } catch {
+        throw "Ollama embedding 调用失败（$OllamaHost，模型 $EmbedModel）：$($_.Exception.Message)。请确认 Ollama 已运行且已 ollama pull $EmbedModel。"
+    }
+    if (-not $resp.embeddings -or @($resp.embeddings).Count -ne @($texts).Count) {
+        throw 'Ollama 返回的 embedding 数量与输入不一致。'
+    }
+    return @($resp.embeddings)
+}
+
+function Get-ValuePrior([string]$raw) {
+    $line = ''
+    if ($raw -match '(?m)^\s*[-*]?\s*(价值权重|value weights|value_weights)[：:]\s*(.+)$') { $line = $Matches[2] }
+    if (-not $line) { return 0.0 }
+    $sal = 0.0; $val = 0.0; $aro = 0.0; $stakes = 0.0; $conf = 0.0
+    if ($line -match 'salience\s*([0-9.]+)') { $sal = [double]$Matches[1] }
+    if ($line -match 'valence\s*([+-]?[0-9.]+)') { $val = [double]$Matches[1] }
+    if ($line -match 'arousal\s*([0-9.]+)') { $aro = [double]$Matches[1] }
+    if ($line -match 'stakes\s*([0-9.]+)') { $stakes = [double]$Matches[1] }
+    if ($line -match 'confidence\s*([0-9.]+)') { $conf = [double]$Matches[1] }
+    $pin = ($line -match 'user_pin\s*true')
+    $score = $sal + 0.5 * $stakes + 0.3 * $conf + 0.2 * $aro + 0.2 * [math]::Abs($val)
+    if ($pin) { $score += 1.0 }
+    return $score
+}
+
+function Get-Cosine([double[]]$a, [double[]]$b) {
+    $n = [Math]::Min($a.Length, $b.Length)
+    $dot = 0.0; $na = 0.0; $nb = 0.0
+    for ($i = 0; $i -lt $n; $i++) {
+        $dot += $a[$i] * $b[$i]
+        $na += $a[$i] * $a[$i]
+        $nb += $b[$i] * $b[$i]
+    }
+    if ($na -le 0 -or $nb -le 0) { return 0.0 }
+    return $dot / ([Math]::Sqrt($na) * [Math]::Sqrt($nb))
+}
+
+$terms = Get-QueryTerms $Query
+
+# 先读入全部文档，用于计算词项逆文档频率（IDF）
+$docs = @()
+foreach ($f in $files) {
+    $raw = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
+    # 评估/报告类元节点不参与检索，避免其内容（查询样例、指标）污染召回
+    if ($raw -match '(?m)^retrieval:\s*exclude\s*$') { continue }
+    # 私人/高敏感节点默认不参与检索
+    if (-not $IncludePrivate -and $raw -match '(?m)^\s*(scope:\s*private|sensitivity:\s*high|private:\s*true)\s*$') { continue }
+    $name = ''
+    $desc = ''
+    if ($raw -match '(?m)^name:\s*(.+)$') { $name = $Matches[1].Trim() }
+    if ($raw -match '(?m)^description:\s*(.+)$') { $desc = $Matches[1].Trim() }
+    $body = $raw -replace '(?s)^---.*?---\s*', ''
+    # 只索引名称、描述和正文；frontmatter 的 node_type/metadata 等 schema 字段不参与匹配
+    $searchText = ($name + "`n" + $desc + "`n" + $body).ToLower()
+    $wlen = [double]($name.Length * 3 + $desc.Length * 2 + $body.Length)
+    $lines = @($name, $desc) + @($body -split "`r?`n")
+    $docs += [pscustomobject]@{ File = $f; Raw = $raw; Name = $name; Desc = $desc; Body = $body; WLen = $wlen; SearchText = $searchText; Lines = $lines }
+}
+
+# 树形索引软路由：解析 INDEX.md 行级描述，给命中行指向的节点加分（不剪枝）
+$indexBoost = @{}
+if ($TreeBoost) {
+    $indexFiles = New-Object System.Collections.Generic.List[object]
+    foreach ($p in @('MEMORY.md', 'projects\INDEX.md', 'environment\INDEX.md', 'preferences\INDEX.md', 'runbooks\INDEX.md')) {
+        $f = Join-Path $mem $p
+        if (Test-Path -LiteralPath $f) { $indexFiles.Add((Get-Item -LiteralPath $f)) }
+    }
+    $projRoot = Join-Path $mem 'projects'
+    if (Test-Path -LiteralPath $projRoot) {
+        foreach ($d in (Get-ChildItem -LiteralPath $projRoot -Directory -ErrorAction SilentlyContinue)) {
+            $f = Join-Path $d.FullName 'INDEX.md'
+            if (Test-Path -LiteralPath $f) { $indexFiles.Add((Get-Item -LiteralPath $f)) }
+        }
+    }
+
+    $rawBoost = @{}
+    $maxMatch = 0
+    foreach ($idx in $indexFiles) {
+        $dir = Split-Path -Parent $idx.FullName
+        foreach ($line in (Get-Content -LiteralPath $idx.FullName -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+            $m = [regex]::Match($line, '\]\(([^)]+\.md)\)(.*)$')
+            if (-not $m.Success) { continue }
+            $target = $m.Groups[1].Value
+            $targetPath = if ([IO.Path]::IsPathRooted($target)) { $target } else { Join-Path $dir $target }
+            if (-not (Test-Path -LiteralPath $targetPath)) { continue }
+            $targetPath = [IO.Path]::GetFullPath($targetPath)
+            if (-not $targetPath.StartsWith($mem.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $rel = $targetPath.Substring($mem.Length + 1)
+            $text = ($m.Groups[2].Value + ' ' + $target).ToLower()
+            $count = 0
+            foreach ($t in $terms) { if ($t -and $text.Contains($t)) { $count++ } }
+            if ($count -eq 0) { continue }
+            if ($count -gt $maxMatch) { $maxMatch = $count }
+            if (-not $rawBoost.ContainsKey($rel) -or $count -gt $rawBoost[$rel]) { $rawBoost[$rel] = $count }
+        }
+    }
+    if ($maxMatch -gt 0) {
+        foreach ($k in @($rawBoost.Keys)) { $indexBoost[$k] = [double]$rawBoost[$k] / $maxMatch }
+    }
+}
+
+$docCount = $docs.Count
+$avgdl = 1.0
+if ($Scorer -eq 'bm25' -and $docCount -gt 0) {
+    $sumLen = 0.0
+    foreach ($d in $docs) { $sumLen += $d.WLen }
+    $avgdl = $sumLen / $docCount
+}
+$df = @{}
+foreach ($t in $terms) {
+    $n = 0
+    foreach ($d in $docs) { if ($d.SearchText.Contains($t)) { $n++ } }
+    $df[$t] = $n
+}
+
+$results = New-Object System.Collections.Generic.List[object]
+
+foreach ($d in $docs) {
+    $semantic = 0.0
+    $matchedTerms = New-Object System.Collections.Generic.List[string]
+    foreach ($t in $terms) {
+        if (-not $t) { continue }
+        $idf = [math]::Log(($docCount + 1.0) / ($df[$t] + 1.0)) + 1.0
+        $w = 0.0
+        if ($d.SearchText.Contains($t)) { $w += 1.0 }
+        if ($d.Name.ToLower().Contains($t)) { $w += 2.0 }
+        if ($d.Desc.ToLower().Contains($t)) { $w += 1.0 }
+        if ($w -gt 0) {
+            $semantic += $w * $idf
+            if (-not $matchedTerms.Contains($t)) { $matchedTerms.Add($t) }
+        }
+    }
+
+    # 行内共现：统计单行中命中的不同查询词数量，用于识别整句式匹配
+    $maxLineMatches = 0
+    foreach ($line in $d.Lines) {
+        $lineLower = $line.ToLower()
+        $lineCount = 0
+        foreach ($t in $terms) {
+            if ($t -and $lineLower.Contains($t)) { $lineCount++ }
+        }
+        if ($lineCount -gt $maxLineMatches) { $maxLineMatches = $lineCount }
+    }
+
+    $prior = 0.0
+    if ($d.Raw -match '重要度[：:]\s*(\d+)') { $prior += [double]$Matches[1] / 10.0 }
+    if (-not $ValueWeights -and $d.Raw -match 'salience\s*([0-9.]+)') { $prior += [double]$Matches[1] }
+    if ($d.Raw -match '状态[：:]\s*active') { $prior += 0.3 }
+    $days = ((Get-Date) - $d.File.LastWriteTime).TotalDays
+    $prior += [math]::Exp(-$days / 90) * 0.5
+    $valueBoost = 0.0
+    if ($ValueWeights) { $valueBoost = (Get-ValuePrior $d.Raw) * $ValueScale }
+    $treeBoostValue = 0.0
+    if ($TreeBoost -and $indexBoost.Count -gt 0) {
+        $relDoc = $d.File.FullName.Substring($mem.Length + 1)
+        if ($indexBoost.ContainsKey($relDoc)) { $treeBoostValue = [double]$indexBoost[$relDoc] * $TreeBoostScale }
+    }
+
+    # 严格模式：多词查询要求至少两个词项在同一行共现；默认候选模式不做此过滤
+    if ($Strict -and -not $NoLineGate -and @($terms).Count -ge 3 -and $maxLineMatches -lt 2) { continue }
+
+    if ($Scorer -eq 'bm25') {
+        $k1 = 1.5
+        $b = 0.75
+        $bm25 = 0.0
+        foreach ($t in $terms) {
+            if (-not $t) { continue }
+            $dfCount = $df[$t]
+            if ($dfCount -le 0) { continue }
+            $tf = 3.0 * (Get-TermFreq $d.Name $t) + 2.0 * (Get-TermFreq $d.Desc $t) + (Get-TermFreq $d.Body $t)
+            if ($tf -le 0) { continue }
+            $idf = [math]::Log(($docCount - $dfCount + 0.5) / ($dfCount + 0.5) + 1.0)
+            $denom = $tf + $k1 * (1.0 - $b + $b * ($d.WLen / $avgdl))
+            $bm25 += $idf * ($tf * ($k1 + 1.0)) / $denom
+        }
+        if ($bm25 -le 0) { continue }
+        # BM25 为主，先验只占 0.1 倍
+        $score = $bm25 + 0.1 * $prior + $valueBoost + $treeBoostValue
+        $semanticValue = $bm25
+    } else {
+        # 自定义打分：语义相关性门控；先验只做小幅加权（与 SCHEMA 的 0.10 一致）
+        if ($semantic -le $MinRelevance) { continue }
+        $score = $semantic + 0.1 * $prior + $valueBoost + $treeBoostValue
+        $semanticValue = $semantic
+    }
+
+    $confidence = 'low'
+    if (($maxLineMatches -ge 2) -or (@($terms).Count -lt 3)) {
+        $confidence = 'high'
+    } elseif ($matchedTerms.Count -ge 3) {
+        $confidence = 'medium'
+    }
+
+    $results.Add([pscustomobject]@{
+        Score          = [math]::Round($score, 2)
+        Semantic       = [math]::Round($semanticValue, 2)
+        MatchedCount   = $matchedTerms.Count
+        MaxLineMatches = $maxLineMatches
+        Confidence     = $confidence
+        Matched        = @($matchedTerms)
+        Name           = $d.Name
+        Path           = $d.File.FullName.Substring($mem.Length + 1)
+        Description    = $d.Desc
+        File           = $d.File
+        Body           = $d.Body
+    })
+}
+
+$allSorted = @($results | Sort-Object Score -Descending)
+$sorted = @($allSorted | Select-Object -First $Top)
+
+# 神经元启发层——解析每条记忆的 synapses/关联，做 1–2 跳扩散激活（按设计默认开启）
+if ($Graph -and $allSorted.Count -gt 0) {
+    $docByName = @{}
+    foreach ($d in $docs) {
+        if ($d.Name) { $docByName[$d.Name.ToLower()] = $d }
+    }
+
+    $edges = @{}
+    foreach ($d in $docs) {
+        if (-not $d.Name) { continue }
+        $list = New-Object System.Collections.Generic.List[object]
+        foreach ($line in ($d.Raw -split "`r?`n")) {
+            if ($line -notmatch '^\s*[-*]?\s*(突触|synapses|关联|关系)[：:]') { continue }
+            foreach ($m in [regex]::Matches($line, '\[\[([^\]]+)\]\](?:\s*([0-9.]+))?')) {
+                $target = $m.Groups[1].Value.Trim().ToLower()
+                if (-not $target -or $target -eq $d.Name.ToLower()) { continue }
+                $w = 0.5
+                if ($m.Groups[2].Success) {
+                    try { $w = [double]$m.Groups[2].Value } catch { $w = 0.5 }
+                }
+                if ($w -gt 1.0) { $w = 1.0 }
+                if ($w -lt 0.0) { $w = 0.0 }
+                $list.Add([pscustomobject]@{ Target = $target; Weight = $w })
+            }
+        }
+        if ($list.Count -gt 0) { $edges[$d.Name.ToLower()] = $list }
+    }
+
+    # 同源重复边去重（保留最大权重）
+    foreach ($k in @($edges.Keys)) {
+        $map = @{}
+        foreach ($e in $edges[$k]) {
+            if (-not $map.ContainsKey($e.Target) -or $e.Weight -gt $map[$e.Target]) { $map[$e.Target] = $e.Weight }
+        }
+        $dedup = New-Object System.Collections.Generic.List[object]
+        foreach ($t in $map.Keys) { $dedup.Add([pscustomobject]@{ Target = $t; Weight = $map[$t] }) }
+        $edges[$k] = $dedup
+    }
+
+    # 合并 Hebbian 学习到的关联权重（sidecar，不修改节点文件）
+    $learnedPath = Join-Path $mem 'synapses-learned.json'
+    if (Test-Path -LiteralPath $learnedPath) {
+        try {
+            $learned = Get-Content -LiteralPath $learnedPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($le in @($learned)) {
+                $s = ([string]$le.source).ToLower()
+                $t = ([string]$le.target).ToLower()
+                if (-not $s -or -not $t) { continue }
+                if (-not $docByName.ContainsKey($s) -or -not $docByName.ContainsKey($t)) { continue }
+                $w = [double]$le.weight
+                if ($w -gt 1.0) { $w = 1.0 }
+                if ($w -le 0) { continue }
+                if (-not $edges.ContainsKey($s)) { $edges[$s] = New-Object System.Collections.Generic.List[object] }
+                $found = $false
+                foreach ($e in $edges[$s]) {
+                    if ($e.Target -eq $t) {
+                        if ($w -gt $e.Weight) { $e.Weight = $w }
+                        $found = $true
+                        break
+                    }
+                }
+                if (-not $found) { $edges[$s].Add([pscustomobject]@{ Target = $t; Weight = $w }) }
+            }
+        } catch { }
+    }
+
+    $scoreMap = @{}
+    foreach ($r in $allSorted) { $scoreMap[$r.Name.ToLower()] = $r }
+    $maxScore = [double]$allSorted[0].Score
+    if ($maxScore -le 0) { $maxScore = 1.0 }
+    $seeds = @($allSorted | Select-Object -First ([Math]::Max(1, $GraphSeeds)))
+    $seedKeys = @{}
+    $frontier = @{}
+    foreach ($seed in $seeds) {
+        $key = $seed.Name.ToLower()
+        if (-not $edges.ContainsKey($key)) { continue }
+        $seedKeys[$key] = $true
+        $act = [double]$seed.Score / $maxScore
+        if ($act -ge $GraphMinActivation) { $frontier[$key] = $act }
+    }
+
+    # 扩散激活：1–2 跳，逐跳衰减，阈值 + 扇出限制
+    $activation = @{}
+    for ($hop = 0; $hop -lt $GraphHops; $hop++) {
+        $next = @{}
+        foreach ($src in @($frontier.Keys)) {
+            $act = [double]$frontier[$src]
+            if ($act -lt $GraphMinActivation) { continue }
+            if (-not $edges.ContainsKey($src)) { continue }
+            $out = @($edges[$src] | Sort-Object Weight -Descending | Select-Object -First $GraphFanout)
+            foreach ($e in $out) {
+                if (-not $docByName.ContainsKey($e.Target)) { continue }
+                if ($seedKeys.ContainsKey($e.Target)) { continue }
+                $add = $act * [double]$e.Weight * $GraphDecay
+                if ($add -lt $GraphMinActivation) { continue }
+                if (-not $next.ContainsKey($e.Target)) { $next[$e.Target] = 0.0 }
+                $next[$e.Target] += $add
+            }
+        }
+        foreach ($k in @($next.Keys)) {
+            if (-not $activation.ContainsKey($k)) { $activation[$k] = 0.0 }
+            $activation[$k] += $next[$k]
+        }
+        $frontier = $next
+        if ($frontier.Count -eq 0) { break }
+    }
+
+    foreach ($name in @($activation.Keys)) {
+        $add = [double]$activation[$name]
+        if ($add -lt $GraphMinActivation) { continue }
+        if ($scoreMap.ContainsKey($name)) {
+            $obj = $scoreMap[$name]
+            $obj.Score = [math]::Round([double]$obj.Score + $add, 2)
+        } else {
+            $d = $docByName[$name]
+            $r = [pscustomobject]@{
+                Score          = [math]::Round($add, 2)
+                Semantic       = 0.0
+                MatchedCount   = 0
+                MaxLineMatches = 0
+                Confidence     = 'low'
+                Matched        = @()
+                Name           = $d.Name
+                Path           = $d.File.FullName.Substring($mem.Length + 1)
+                Description    = $d.Desc
+                File           = $d.File
+                Body           = $d.Body
+            }
+            $results.Add($r)
+            $scoreMap[$name] = $r
+        }
+    }
+
+    $allSorted = @($results | Sort-Object Score -Descending)
+    $sorted = @($allSorted | Select-Object -First $Top)
+}
+
+# 可选：对词面召回的候选池做本地 embedding 重排（只重排，不扩展召回）
+if ($Rerank -and $allSorted.Count -gt 0) {
+    $candCount = [Math]::Max($Top, $RerankCandidates)
+    $cand = @($allSorted | Select-Object -First $candCount)
+
+    $needIdx = New-Object System.Collections.Generic.List[int]
+    $needTexts = New-Object System.Collections.Generic.List[string]
+    $vectors = @{}
+    for ($i = 0; $i -lt $cand.Count; $i++) {
+        $key = Get-EmbeddingCacheKey $cand[$i]
+        $v = Read-EmbeddingCache $key
+        if ($null -eq $v) {
+            $needIdx.Add($i)
+            $needTexts.Add((Get-EmbeddingText $cand[$i]))
+        } else {
+            $vectors[$i] = $v
+        }
+    }
+
+    $toEmbed = New-Object System.Collections.Generic.List[string]
+    $toEmbed.Add($Query)
+    foreach ($t in $needTexts) { $toEmbed.Add($t) }
+    $emb = Get-Embeddings $toEmbed.ToArray()
+    $queryVec = [double[]]$emb[0]
+    for ($j = 0; $j -lt $needIdx.Count; $j++) {
+        $i = $needIdx[$j]
+        $vec = [double[]]$emb[$j + 1]
+        $vectors[$i] = $vec
+        Write-EmbeddingCache (Get-EmbeddingCacheKey $cand[$i]) $vec
+    }
+
+    $lexScores = @($cand | ForEach-Object { [double]$_.Score })
+    $minLex = ($lexScores | Measure-Object -Minimum).Minimum
+    $maxLex = ($lexScores | Measure-Object -Maximum).Maximum
+    for ($i = 0; $i -lt $cand.Count; $i++) {
+        $sim = Get-Cosine $queryVec ([double[]]$vectors[$i])
+        if ($maxLex -gt $minLex) {
+            $normLex = ([double]$cand[$i].Score - $minLex) / ($maxLex - $minLex)
+        } else {
+            $normLex = 1.0
+        }
+        if ($RerankBlend -gt 0) {
+            $final = (1.0 - $RerankBlend) * $normLex + $RerankBlend * $sim
+        } else {
+            $final = $sim
+        }
+        $cand[$i] | Add-Member -NotePropertyName RerankSimilarity -NotePropertyValue ([math]::Round($sim, 4)) -Force
+        $cand[$i] | Add-Member -NotePropertyName RerankScore -NotePropertyValue ([math]::Round($final, 4)) -Force
+    }
+
+    $reranked = @($cand | Sort-Object -Property @{ Expression = 'RerankScore'; Descending = $true }, @{ Expression = 'Score'; Descending = $true })
+    $sorted = @($reranked | Select-Object -First $Top)
+}
+
+if ($Json) {
+    [ordered]@{
+        query   = $Query
+        results = @($sorted | ForEach-Object {
+            $item = [ordered]@{
+                name         = $_.Name
+                path         = $_.Path
+                score        = $_.Score
+                semantic       = $_.Semantic
+                matchedCount   = $_.MatchedCount
+                maxLineMatches = $_.MaxLineMatches
+                confidence     = $_.Confidence
+                matched        = @($_.Matched)
+                description  = $_.Description
+            }
+            if ($Rerank) {
+                $item['similarity'] = $_.RerankSimilarity
+                $item['rerankScore'] = $_.RerankScore
+            }
+            $item
+        })
+    } | ConvertTo-Json -Depth 5
+} elseif ($sorted.Count -gt 0) {
+    if ($Rerank) {
+        $sorted | Select-Object Score, @{ Name = 'Sim'; Expression = { $_.RerankSimilarity } }, Name, Path, Confidence, Description | Format-Table -AutoSize | Out-String -Width 200
+    } else {
+        $sorted | Select-Object Score, Name, Path, Confidence, Description | Format-Table -AutoSize | Out-String -Width 200
+    }
+} else {
+    Write-Output '无匹配记忆'
+}
+
+if (-not $NoLog) {
+    try {
+        $privateMode = Test-Path -LiteralPath (Join-Path $mem '.private-mode')
+        $q = [string]$Query
+        if ($privateMode) {
+            $q = '[已隐藏]'
+        } else {
+            $q = [regex]::Replace($q, 'sk-[A-Za-z0-9]{16,}', 'sk-***')
+            $q = [regex]::Replace($q, '(?i)Bearer\s+[A-Za-z0-9._\-]{8,}', 'Bearer ***')
+            $q = [regex]::Replace($q, '(?i)(password|passwd|pwd|api[_-]?key|auth[_-]?token)\s*[:=]\s*[^\s,;]+', '$1=***')
+            if ($q.Length -gt 500) { $q = $q.Substring(0, 500) + '…' }
+        }
+
+        $entry = [ordered]@{
+            time       = (Get-Date).ToString('s')
+            query      = $q
+            private    = $privateMode
+            root       = $mem
+            top        = $Top
+            scorer     = $Scorer
+            strict     = [bool]$Strict
+            graph      = [bool]$Graph
+            rerank     = [bool]$Rerank
+            elapsedMs  = $retrievalSw.ElapsedMilliseconds
+            resultCount = @($sorted).Count
+            results    = @(if ($privateMode) { @() } else {
+                $sorted | ForEach-Object {
+                    [ordered]@{ name = $_.Name; path = $_.Path; score = $_.Score; confidence = $_.Confidence }
+                }
+            })
+        } | ConvertTo-Json -Compress -Depth 5
+
+        $logDir = Join-Path $mem 'logs'
+        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+        $logPath = Join-Path $logDir ("retrieval-{0}.jsonl" -f (Get-Date).ToString('yyyy-MM-dd'))
+        [IO.File]::AppendAllText($logPath, $entry + "`n", (New-Object Text.UTF8Encoding($false)))
+
+        # 日志轮换：只保留最近 30 天
+        $old = Get-ChildItem -LiteralPath $logDir -Filter 'retrieval-*.jsonl' -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -Skip 30
+        foreach ($f in $old) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+    } catch { }
+}

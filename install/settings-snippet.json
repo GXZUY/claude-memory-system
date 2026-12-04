@@ -1,0 +1,41 @@
+{
+  "_note": "示例片段。Windows 下建议直接运行 install.ps1 -ShowSettings，生成带绝对路径、可直接合并的版本；%USERPROFILE% 是否展开取决于 Claude Code 的执行方式。",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "args": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              "%USERPROFILE%\\.claude\\hooks\\session-start.ps1"
+            ],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "args": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              "%USERPROFILE%\\.claude\\hooks\\session-end.ps1"
+            ],
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

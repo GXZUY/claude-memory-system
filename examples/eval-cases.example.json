@@ -1,0 +1,11 @@
+{
+  "positives": [
+    { "id": 1, "query": "示例项目节点格式", "expect": ["example-project-overview"] },
+    { "id": 2, "query": "价值权重怎么写", "expect": ["example-project-overview"] },
+    { "id": 3, "query": "项目为什么值得长期保留", "expect": ["example-project-overview"] }
+  ],
+  "negatives": [
+    "今天天气怎么样",
+    "红烧肉怎么做"
+  ]
+}

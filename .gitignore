@@ -1,0 +1,36 @@
+# ---- runtime memory data: never publish ----
+/MEMORY.md
+/HANDOFF.md
+/LAST_SESSION.md
+/HEALTH.md
+/TEST-QUESTIONS.md
+/LINT-REPORT.md
+/RETRIEVAL-REPORT.md
+/RETENTION-REPORT.md
+/SENSITIVE-REPORT.md
+/retrieval-log.jsonl
+/retention.json
+/synapses-learned.json
+/private-topics.json
+/.private-mode
+/.auto-archive
+/sessions/
+/logs/
+/backups/
+/archive/
+/quarantine/
+/projects/
+/environment/
+/preferences/
+/runbooks/
+
+# ---- secrets / local config ----
+*.alibaba.json
+*.secret
+.env
+.env.*
+
+# ---- build / OS ----
+*.zip
+.DS_Store
+Thumbs.db
