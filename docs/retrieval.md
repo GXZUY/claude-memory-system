@@ -76,6 +76,8 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost
 
 ## 图扩散
 
+> 种子、突触、激活、学习、巩固、遗忘的完整设计见 [neuron-layer.md](neuron-layer.md)。
+
 1. 取排序前 `GraphSeeds` 个节点作为种子。
 2. 解析 `[[链接]]`、`synapses` 和 `synapses-learned.json`（Hebbian sidecar）。
 3. 每跳按边权 × `GraphDecay` 传播，低于 `GraphMinActivation` 停止。

@@ -71,6 +71,22 @@ Hebb, D. O. (1949). *The Organization of Behavior: A Neuropsychological Theory.*
 
 **用在哪：** `memory-hebbian.ps1` 从检索日志学习「经常被同时召回」的节点对，写入 `synapses-learned.json`；这是对 Hebbian「同时激活的神经元连接增强」的工程类比，不是生物模型复刻。
 
+<a id="neuron-refs"></a>
+## 神经元与认知架构
+
+这一组文献支撑「神经元启发层」的概念映射；实现是工程隐喻，不是生物模型复刻。完整说明见 [neuron-layer.md](neuron-layer.md)。
+
+- Collins, A. M., & Quillian, M. R. (1969). *Retrieval time from semantic memory.* Journal of Verbal Learning and Verbal Behavior, 8(2), 240–247. — 层级语义网络。
+- Collins, A. M., & Loftus, E. F. (1975). *A spreading-activation theory of semantic processing.* Psychological Review, 82(6), 407–428. — 扩散激活。
+- Tulving, E. (1972). *Episodic and semantic memory.* In E. Tulving & W. Donaldson (Eds.), Organization of Memory (pp. 381–403). Academic Press. — 情景/语义记忆区分。
+- Kanerva, P. (1988). *Sparse Distributed Memory.* MIT Press. — 稀疏分布式记忆。
+- McClelland, J. L., McNaughton, B. L., & O'Reilly, R. C. (1995). *Why there are complementary learning systems in the hippocampus and neocortex.* Psychological Review, 102(3), 419–457. — 互补学习系统（CLS）。
+- Sumers, T. R., Yao, S., Narasimhan, K., & Griffiths, T. L. (2023). *Cognitive Architectures for Language Agents.* arXiv:2309.02427. — CoALA 认知架构。
+- Xu, W., et al. (2025). *A-MEM: Agentic Memory for LLM Agents.* arXiv:2502.12110. — 智能体长期记忆。
+- Edge, D., et al. (2024). *From Local to Global: A Graph RAG Approach to Query-Focused Summarization.* arXiv:2404.16130. — 图结构召回。
+
+**用在哪：** 节点/突触/激活/巩固/遗忘的映射；扩散激活的跳数、阈值、扇出与衰减；Hebbian 共激活学习；保留分与软归档。对应实现：`memory-retrieve.ps1`、`memory-hebbian.ps1`、`memory-consolidate.ps1`、`memory-retention.ps1`。
+
 ## 情感维度（价值权重）
 
 Russell, J. A. (1980). *A Circumplex Model of Affect.* Journal of Personality and Social Psychology, 39(6), 1161–1178.

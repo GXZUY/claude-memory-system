@@ -39,6 +39,8 @@ SessionEnd hook
 
 根索引 `MEMORY.md` 只保留域索引和最近高相关条目（≤ 50 行），避免每次会话加载全量记忆。
 
+在树和图之上还有一层**神经元启发层**：节点当作记忆单元，`[[链接]]` 当作带权突触，检索时做 1–2 跳扩散激活，用 Hebbian 共激活学习调整边权，用巩固合并和保留分处理「用进废退」。它不是神经网络，而是可解释的符号层动态过程。详见 [docs/neuron-layer.md](docs/neuron-layer.md)。
+
 ## 功能
 
 | 模块 | 脚本 | 说明 |
@@ -102,6 +104,7 @@ claude-memory-system/
 │  ├─ architecture.md        # 架构与设计取舍
 │  ├─ memory-model.md        # 节点格式与价值权重
 │  ├─ retrieval.md           # 检索算法与参数
+│  ├─ neuron-layer.md        # 神经元启发层：激活/突触/学习/巩固/遗忘
 │  ├─ governance.md          # 治理与威胁模型
 │  ├─ hooks.md               # 钩子安装、归档格式、故障排查
 │  ├─ evaluation.md          # 评估方法与结果
@@ -128,6 +131,7 @@ claude-memory-system/
 - **Bruch et al.**（ACM TOIS 2023）— 混合检索融合函数；凸组合优于 RRF。
 - **MemoryBank**（Zhong et al., AAAI 2024）— 遗忘曲线与保留分 `R=e^(−t/S)`。
 - **OWASP LLM Top 10** — 提示注入、敏感信息泄漏、向量/记忆投毒威胁模型。
+- **Collins & Loftus**（1975）、**Tulving**（1972）、**Kanerva**（1988）— 扩散激活、情景/语义记忆、稀疏分布式记忆，支撑神经元启发层。
 
 ## 隐私与安全
 

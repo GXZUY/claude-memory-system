@@ -74,7 +74,7 @@ value = salience
 
 ## 关联与突触
 
-- 正文里的 `[[name]]` 是弱关联，参与图扩散。
+- 正文里的 `[[name]]` 是弱关联，参与图扩散；突触/激活/学习的完整机制见 [neuron-layer.md](neuron-layer.md)。
 - frontmatter 的 `synapses` 可以给边加权重：`[[target]] 0.8（关系类型）`。
 - `memory-hebbian.ps1` 从检索日志学习「被同时召回」的节点对，写入 `synapses-learned.json`；检索时与手写关联合并。
 - 关联类型：`parent`、`related`、`derived_from`、`supersedes`、`contradicts`、`same_as`。
