@@ -104,7 +104,8 @@ claude-memory-system/
 │  ├─ retrieval.md           # 检索算法与参数
 │  ├─ governance.md          # 治理与威胁模型
 │  ├─ hooks.md               # 钩子安装、归档格式、故障排查
-│  └─ evaluation.md          # 评估方法与结果
+│  ├─ evaluation.md          # 评估方法与结果
+│  └─ references.md          # 文献参考与设计依据
 ├─ tools/                    # 14 个 PowerShell 工具
 ├─ hooks/                    # SessionStart / SessionEnd
 ├─ templates/memory-root/    # 空白记忆根模板
@@ -117,6 +118,16 @@ claude-memory-system/
 默认打分是可解释的组合分：词项相关性（IDF 加权）+ 0.1 × 先验（重要度/状态/时间）+ 价值权重（scale 0.3）+ 软树路由（scale 0.3），并可做 1–2 跳图扩散。结果带 `confidence`，低置信度必须回源验证。
 
 在开发留出集（30 条）上，默认配置 top-1 为 29/30、MRR 0.978；合成库 8/8。实验性的本地 `bge-m3` 重排没有收益且伤害 top-1，默认关闭。详细数据与复现方法见 [docs/evaluation.md](docs/evaluation.md)。
+
+## 参考与依据
+
+设计决策参考了以下工作；完整引用、链接与「用在哪」见 [docs/references.md](docs/references.md)：
+
+- **RAPTOR**（Sarthi et al., ICLR 2024）— 树形检索与剪枝取舍，促成本系统采用平铺扫描 + 软树路由。
+- **Generative Agents**（Park et al., UIST 2023）— 相关性/时间/重要性的加权检索思路。
+- **Bruch et al.**（ACM TOIS 2023）— 混合检索融合函数；凸组合优于 RRF。
+- **MemoryBank**（Zhong et al., AAAI 2024）— 遗忘曲线与保留分 `R=e^(−t/S)`。
+- **OWASP LLM Top 10** — 提示注入、敏感信息泄漏、向量/记忆投毒威胁模型。
 
 ## 隐私与安全
 

@@ -18,6 +18,8 @@
 
 ## 打分公式（当前实现）
 
+> 加权检索的整体思路参考 Generative Agents（[参考](references.md#generative-agents)）；选择凸组合而不是 RRF，依据 Bruch et al.（[参考](references.md#bruch)）。
+
 ### custom（默认）
 
 ```text

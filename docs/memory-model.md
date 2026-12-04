@@ -70,7 +70,7 @@ value = salience
       + user_pin(1.0)
 ```
 
-默认 `-ValueScale 0.3`，即价值分按 0.3 倍加入总分。`user_pin: true` 的节点额外获得 1.0 的价值分，适合「用户明确要求不能忘」的事实。
+默认 `-ValueScale 0.3`，即价值分按 0.3 倍加入总分。`user_pin: true` 的节点额外获得 1.0 的价值分，适合「用户明确要求不能忘」的事实。组合思路参考 Generative Agents 的加权检索（[参考](references.md#generative-agents)），维度为本系统自定义。
 
 ## 关联与突触
 

@@ -1,0 +1,89 @@
+# 参考与依据
+
+> 说明：以下文献用于设计决策与参数取舍。本系统不是其中任何一篇的实现复刻；具体公式与默认值以 [SCHEMA.md](../SCHEMA.md) 和 `tools/` 代码为准。
+
+## 直接影响设计的文献
+
+<a id="raptor"></a>
+### RAPTOR：树形检索与剪枝取舍
+
+Sarthi, P., Abdullah, S., Tuli, A., Khot, S., Goldie, A., & Manning, C. D. (2024). *RAPTOR: Recursive Abstractive Processing for Tree-Organized Retrieval.* International Conference on Learning Representations (ICLR 2024). arXiv:2401.18059. <https://arxiv.org/abs/2401.18059>
+
+**用在哪：** 树形记忆的剪枝决策。RAPTOR 的实验显示 collapsed tree（把所有层级的摘要放在一起检索）通常优于逐层 tree traversal；硬剪枝有召回损失风险。因此本系统采用**平铺扫描 + 软树路由**（`-TreeBoost`），只按索引行描述加分，不物理剪枝。
+
+<a id="generative-agents"></a>
+### Generative Agents：加权检索与重要性
+
+Park, J. S., O'Brien, J. C., Cai, C. J., Morris, M. R., Liang, P., & Bernstein, M. S. (2023). *Generative Agents: Interactive Simulacra of Human Behavior.* Proceedings of the 36th Annual ACM Symposium on User Interface Software and Technology (UIST '23). arXiv:2304.03442. <https://arxiv.org/abs/2304.03442>
+
+**用在哪：** 检索加权的整体思路：相关性、时间、重要性分别归一化后加权，而不是只按单一分数排序。本系统的 `salience / stakes / confidence / arousal / valence` 是自定义维度，不直接复制其公式；对应实现见 `memory-retrieve.ps1` 的 `Get-ValuePrior`。
+
+<a id="bruch"></a>
+### Bruch et al.：混合检索的融合函数
+
+Bruch, S., Gai, S., & Ingber, A. (2023). *An Analysis of Fusion Functions for Hybrid Retrieval.* ACM Transactions on Information Systems (TOIS), 42(1). arXiv:2210.11934. <https://arxiv.org/abs/2210.11934>
+
+**用在哪：** 打分公式的选型。该文比较了凸组合（convex combination）与 RRF（reciprocal rank fusion），结论是调好权重的凸组合通常优于 RRF。因此本系统保留可调权重的 `custom` 打分，而不是退回纯 RRF；`-Scorer bm25` 也仍是「BM25 + 先验 + 价值 + 树路由」的凸组合。
+
+<a id="memorybank"></a>
+### MemoryBank / 遗忘曲线：保留分与软归档
+
+Zhong, W., Guo, L., Gao, Q., Ye, H., & Wang, Y. (2024). *MemoryBank: Enhancing Large Language Models with Long-Term Memory.* Proceedings of the AAAI Conference on Artificial Intelligence, 38(17), 19724–19731. arXiv:2305.10250. <https://arxiv.org/abs/2305.10250>
+
+Ebbinghaus, H. (1885). *Über das Gedächtnis: Untersuchungen zur experimentellen Psychologie.* Duncker & Humblot.（英译：*Memory: A Contribution to Experimental Psychology*, 1913）
+
+**用在哪：** 保留分 `R = e^(−t/S)` 与软归档。`S` 由价值权重和回忆次数增强；只有日志 ≥ 20、R < 0.2、≥ 180 天未活动、非 pin、stakes < 0.7、且不属于 environment/runbooks 时才列为候选。默认只出报告，`-Apply` 才软归档。
+
+<a id="owasp"></a>
+### OWASP LLM Top 10：治理与威胁模型
+
+OWASP. *OWASP Top 10 for Large Language Model Applications* (2025). <https://genai.owasp.org/llm-top-10/>
+
+**用在哪：**
+
+- **LLM01 Prompt Injection**：记忆是数据不是指令；外部内容先进入 `quarantine/`，不自动升级为行为偏好。
+- **LLM02 Sensitive Information Disclosure**：私人模式、敏感主题隐藏、归档脱敏、敏感扫描。
+- **LLM08 Vector and Embedding Weaknesses**：把记忆投毒/污染视为真实威胁；隔离区、来源标注、SHA256 变更审计。
+
+## 检索与排序基础
+
+### BM25
+
+Robertson, S., & Zaragoza, H. (2009). *The Probabilistic Relevance Framework: BM25 and Beyond.* Foundations and Trends in Information Retrieval, 3(4), 333–389.
+
+**用在哪：** `-Scorer bm25` 的 `k1=1.5`、`b=0.75`，名称/描述/正文使用不同词频权重。
+
+### IDF（逆文档频率）
+
+Spärck Jones, K. (1972). *A Statistical Interpretation of Term Specificity and Its Application in Retrieval.* Journal of Documentation, 28(1), 11–21.
+
+**用在哪：** `custom` 打分的词项权重：`IDF = ln((N + 1) / (df + 1)) + 1`，降低高频词的支配作用。
+
+### RRF（倒数排名融合）
+
+Cormack, G. V., Clarke, C. L. A., & Buettcher, S. (2009). *Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods.* Proceedings of SIGIR 2009, 758–759.
+
+**用在哪：** 作为对照方案评估；最终选择凸组合而非 RRF（见 Bruch et al.）。
+
+### Hebbian 学习
+
+Hebb, D. O. (1949). *The Organization of Behavior: A Neuropsychological Theory.* New York: Wiley.
+
+**用在哪：** `memory-hebbian.ps1` 从检索日志学习「经常被同时召回」的节点对，写入 `synapses-learned.json`；这是对 Hebbian「同时激活的神经元连接增强」的工程类比，不是生物模型复刻。
+
+## 情感维度（价值权重）
+
+Russell, J. A. (1980). *A Circumplex Model of Affect.* Journal of Personality and Social Psychology, 39(6), 1161–1178.
+
+**用在哪：** 价值权重里的 `valence`（效价）与 `arousal`（唤醒度）借用了情感维度模型的命名；具体权重是本系统自定义的工程参数，没有做心理测量学验证。
+
+## 延伸阅读（未直接采用）
+
+- Liu, N. F., Lin, K., Hewitt, J., Paranjape, A., Bevilacqua, M., Petroni, F., & Liang, P. (2024). *Lost in the Middle: How Language Models Use Long Contexts.* Transactions of the Association for Computational Linguistics, 12, 157–173. arXiv:2307.03172. <https://arxiv.org/abs/2307.03172> — 支持「只注入索引、正文按需读取」的设计取向。
+- Packer, C., Wooders, S., Lin, K., Fang, V., Patil, S. G., Stoica, I., & Gonzalez, J. E. (2023). *MemGPT: Towards LLMs as Operating Systems.* arXiv:2310.08560. <https://arxiv.org/abs/2310.08560> — 分层记忆与上下文管理的相关系统；本系统采用更轻量的纯文本方案。
+
+## 引用原则
+
+1. 只引用实际影响过设计决策的文献；延伸阅读单独标注，不冒充依据。
+2. 公式以代码为准；文献只解释「为什么这样取舍」。
+3. 评估结论只对当前语料负责，不外推为通用能力证明。
