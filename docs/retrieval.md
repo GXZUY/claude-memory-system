@@ -69,6 +69,7 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 | `-WeakScopeBoost` | 3.5 | 只有 context、没有别名时的弱加成分 |
 | `-ScopePenalty` | 3.0 | 强门控下对其他具体项目的减分 |
 | `-RolePrior` | 3.0 | overview +3 / report/test -3 |
+| `-UseAliases` | 关 | 启用领域/双语别名扩展（默认只开真同义词） |
 | `-NoLog` | 关 | 不写检索日志 |
 
 ## 置信度
@@ -109,7 +110,12 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 
 ## 同义词
 
-`tools/memory-synonyms.json` 维护单字和短语的同义词，例如「跑 → 启动/运行」「文件夹 → 目录/路径」。检索前会做扩展；扩展词只增加召回，不改变原始词项。
+`tools/memory-synonyms.json` v2 分两层：
+
+- `synonyms`：真同义词/近义词（跑→启动/运行、文件夹→目录/路径、接口→api），默认启用；
+- `aliases`：领域/双语别名（缓存→Redis、页面→前端、凭证→账号/密码），默认关闭，传 `-UseAliases` 才启用。
+
+拆开是因为查询扩展会引入 query drift：领域别名能提召回，但也容易把不相关项目拉进来。评估与来源见 [synonyms.md](synonyms.md)。
 
 ## 检索日志
 

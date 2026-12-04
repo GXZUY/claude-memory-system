@@ -9,6 +9,7 @@
     [ValidateRange(0.0, 10.0)][double]$ScopePenalty = 3.0,
     [ValidateRange(0.0, 10.0)][double]$RolePrior = 3.0,
     [switch]$Strict,
+    [switch]$UseAliases,
     [switch]$NoLineGate,
     [switch]$Rerank,
     [int]$RerankCandidates = 12,
@@ -36,7 +37,7 @@ $jsonText = [IO.File]::ReadAllText($CasesFile, [Text.Encoding]::UTF8)
 $cases = $jsonText | ConvertFrom-Json
 
 function Invoke-Retrieve([string]$q, [string]$ctx = '') {
-    $raw = & $retriever -Query $q -Top $Top -NoLog -Json -Root $Root -Scorer $Scorer -Strict:$Strict -NoLineGate:$NoLineGate `
+    $raw = & $retriever -Query $q -Top $Top -NoLog -Json -Root $Root -Scorer $Scorer -Strict:$Strict -UseAliases:$UseAliases -NoLineGate:$NoLineGate `
         -Rerank:$Rerank -RerankCandidates $RerankCandidates -RerankBlend $RerankBlend -EmbedModel $EmbedModel -OllamaHost $OllamaHost `
         -Graph:$Graph -GraphSeeds $GraphSeeds -GraphHops $GraphHops -GraphFanout $GraphFanout -GraphMinActivation $GraphMinActivation -GraphDecay $GraphDecay `
         -ValueWeights:$ValueWeights -ValueScale $ValueScale -TreeBoost:$TreeBoost -TreeBoostScale $TreeBoostScale -ContextPath $ctx -ScopeBoost $ScopeBoost -WeakScopeBoost $WeakScopeBoost -ScopePenalty $ScopePenalty -RolePrior $RolePrior

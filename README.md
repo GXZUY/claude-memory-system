@@ -181,6 +181,7 @@ claude-memory-system/
 │  ├─ memory-model.md        # 节点格式与价值权重
 │  ├─ retrieval.md           # 检索算法与参数
 │  ├─ neuron-layer.md        # 神经元启发层：激活/突触/学习/巩固/遗忘
+│  ├─ synonyms.md            # 同义词与领域别名：拆分、来源与评估
 │  ├─ governance.md          # 治理与威胁模型
 │  ├─ hooks.md               # 钩子安装、归档格式、故障排查
 │  ├─ evaluation.md          # 评估方法与结果

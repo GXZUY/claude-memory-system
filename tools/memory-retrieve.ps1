@@ -6,6 +6,7 @@
     [string]$Root = (Join-Path $env:USERPROFILE '.claude\memory'),
     [switch]$NoLog,
     [switch]$Json,
+    [switch]$UseAliases,
     [switch]$Strict,
     [switch]$NoLineGate,
     # ---- 本地 embedding 重排（B2 PoC，默认关闭）----
@@ -57,7 +58,7 @@ foreach ($d in $domains) {
     }
 }
 
-function Get-QueryTerms([string]$q) {
+function Get-QueryTerms([string]$q, [bool]$useAliases) {
     $terms = New-Object System.Collections.Generic.List[string]
     foreach ($m in [regex]::Matches($q, '[A-Za-z][A-Za-z0-9_.-]{1,}')) {
         $terms.Add($m.Value.ToLower())
@@ -83,14 +84,40 @@ function Get-QueryTerms([string]$q) {
     }
     # \u901a\u7528\u540c\u4e49\u8bcd/\u522b\u540d\u6269\u5c55\uff08\u4ece memory-synonyms.json \u8bfb\u53d6\uff09
     if ($Synonyms) {
-        foreach ($p in $Synonyms.single.PSObject.Properties) {
-            if ($q.Contains($p.Name)) {
-                foreach ($v in @($p.Value)) { $terms.Add([string]$v) }
+        $syn = $null
+        if ($Synonyms.PSObject.Properties.Name -contains 'synonyms') { $syn = $Synonyms.synonyms } else { $syn = $Synonyms }
+        $ql = $q.ToLower()
+        if ($syn) {
+            if ($syn.single) {
+                foreach ($p in $syn.single.PSObject.Properties) {
+                    if ($ql.Contains(([string]$p.Name).ToLower())) {
+                        foreach ($v in @($p.Value)) { $terms.Add([string]$v) }
+                    }
+                }
+            }
+            if ($syn.phrase) {
+                foreach ($p in $syn.phrase.PSObject.Properties) {
+                    if ($ql.Contains(([string]$p.Name).ToLower())) {
+                        foreach ($v in @($p.Value)) { $terms.Add([string]$v) }
+                    }
+                }
             }
         }
-        foreach ($p in $Synonyms.phrase.PSObject.Properties) {
-            if ($q.Contains($p.Name)) {
-                foreach ($v in @($p.Value)) { $terms.Add([string]$v) }
+        if ($useAliases -and ($Synonyms.PSObject.Properties.Name -contains 'aliases') -and $Synonyms.aliases) {
+            $aliases = $Synonyms.aliases
+            if ($aliases.single) {
+                foreach ($p in $aliases.single.PSObject.Properties) {
+                    if ($ql.Contains(([string]$p.Name).ToLower())) {
+                        foreach ($v in @($p.Value)) { $terms.Add([string]$v) }
+                    }
+                }
+            }
+            if ($aliases.phrase) {
+                foreach ($p in $aliases.phrase.PSObject.Properties) {
+                    if ($ql.Contains(([string]$p.Name).ToLower())) {
+                        foreach ($v in @($p.Value)) { $terms.Add([string]$v) }
+                    }
+                }
             }
         }
     }
@@ -202,7 +229,7 @@ function Get-Cosine([double[]]$a, [double[]]$b) {
     return $dot / ([Math]::Sqrt($na) * [Math]::Sqrt($nb))
 }
 
-$terms = Get-QueryTerms $Query
+$terms = Get-QueryTerms $Query ([bool]$UseAliases)
 
 # 先读入全部文档，用于计算词项逆文档频率（IDF）
 $docs = @()
@@ -643,6 +670,7 @@ if ($Json) {
     [ordered]@{
         query        = $Query
         context      = $ContextPath
+        useAliases   = [bool]$UseAliases
         scopeBoost   = $ScopeBoost
         scopePenalty = $ScopePenalty
         rolePrior    = $RolePrior
