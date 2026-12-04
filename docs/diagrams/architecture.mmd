@@ -1,14 +1,18 @@
-flowchart TB
-    SS["SessionStart hook"] --> IDX["注入 MEMORY.md 索引"]
-    SS --> ST["注入 HANDOFF、LAST_SESSION 状态摘要"]
-    IDX --> Q["用户提问"]
-    Q --> RET["memory-retrieve.ps1"]
-    RET --> CAND["候选节点与 confidence"]
-    CAND --> VERIFY["回源验证文件"]
-    VERIFY --> ACT["执行或回答"]
+flowchart LR
+    A("SessionStart<br/>注入索引") --> B("用户提问")
+    B --> C("检索候选")
+    C --> D("回源验证")
+    D --> E("执行 / 回答")
+    E --> F("SessionEnd<br/>归档会话")
+    F --> G("更新交接 / 索引")
+    F --> H("维护 / 学习")
+    G -.-> A
 
-    SE["SessionEnd hook"] --> ARCH["归档 sessions"]
-    SE --> LAST["更新 LAST_SESSION、INDEX、HEALTH"]
-    SE --> MAINT["备份、lint、报告、Hebbian、保留分"]
-    ARCH --> SEM["人工或助手提炼语义节点"]
-    SEM -.->|"下一次会话"| IDX
+    classDef start fill:#ECFDF5,stroke:#10B981,color:#065F46,stroke-width:1.5px;
+    classDef process fill:#EEF2FF,stroke:#6366F1,color:#1E293B,stroke-width:1.5px;
+    classDef endn fill:#FEF3C7,stroke:#F59E0B,color:#78350F,stroke-width:1.5px;
+    classDef output fill:#F5F3FF,stroke:#8B5CF6,color:#4C1D95,stroke-width:1.5px;
+    class A start;
+    class B,C,D process;
+    class E output;
+    class F,G,H endn;

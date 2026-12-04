@@ -34,21 +34,21 @@ Claude Code 每次会话都是新的上下文。把所有历史塞进去，会�
 
 ## 架构一览
 
-> 以下为静态 PNG，源文件在 [`docs/diagrams/`](docs/diagrams/)，修改后可重新导出，避免 GitHub Mermaid 渲染或浏览器翻译导致图不显示。
+> 以下为静态 PNG，源文件在 [`docs/diagrams/`](docs/diagrams/)，页面按 860px 显示，避免 GitHub Mermaid 渲染或浏览器翻译导致图不显示。
 
-![整体架构](docs/diagrams/architecture.png)
+<img src="docs/diagrams/architecture.png" width="860" alt="整体架构">
 
 > 一次完整的记忆生命周期：上一次会话结束 → 归档/提炼 → 下一次会话注入 → 检索 → 回答。
 
 ### 检索流水线
 
-![检索流水线](docs/diagrams/retrieval-pipeline.png)
+<img src="docs/diagrams/retrieval-pipeline.png" width="860" alt="检索流水线">
 
 > 查询 → 分词与同义词 → IDF 词项打分 → 先验/价值权重/树路由 → 图扩散 → 排序与 confidence。
 
 ### 神经元启发层
 
-![神经元启发层](docs/diagrams/neuron-layer.png)
+<img src="docs/diagrams/neuron-layer.png" width="860" alt="神经元启发层">
 
 > 种子节点按边权与衰减扩散到 1–2 跳邻居，再合并激活值并重排。
 

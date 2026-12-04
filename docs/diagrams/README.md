@@ -11,9 +11,11 @@ README 使用静态 PNG，避免 GitHub Mermaid 渲染器或浏览器翻译导�
 重新生成（在 `docs/diagrams/` 目录下）：
 
 ```powershell
-npx --yes @mermaid-js/mermaid-cli -i architecture.mmd -o architecture.png --size 1200 -s 2 -b white
-npx --yes @mermaid-js/mermaid-cli -i retrieval-pipeline.mmd -o retrieval-pipeline.png --size 1200 -s 2 -b white
-npx --yes @mermaid-js/mermaid-cli -i neuron-layer.mmd -o neuron-layer.png --size 1200 -s 2 -b white
+npx --yes @mermaid-js/mermaid-cli -i architecture.mmd -o architecture.png -c mermaid-config.json --size 1400 -s 1 -b white
+npx --yes @mermaid-js/mermaid-cli -i retrieval-pipeline.mmd -o retrieval-pipeline.png -c mermaid-config.json --size 1400 -s 1 -b white
+npx --yes @mermaid-js/mermaid-cli -i neuron-layer.mmd -o neuron-layer.png -c mermaid-config.json --size 1400 -s 1 -b white
 ```
+
+输出宽度约 1400px，README 里用 `<img width="860">` 显示；如需更清晰可把 `-s 1` 改成 `-s 2`。
 
 如果只想改文字，直接编辑 `.mmd` 后重跑上面的命令，再提交 PNG 即可。

@@ -1,6 +1,8 @@
-flowchart TD
-    SEED["种子节点 top 8"] -->|"激活值 x 权重 x 0.3"| H1["1 跳邻居"]
-    H1 -->|"阈值 0.02、扇出 8"| H2["2 跳邻居"]
-    H1 --> MERGE["合并激活值"]
-    H2 --> MERGE
-    MERGE --> RERANK["重排"]
+flowchart LR
+    S("种子 top 8") --> H1("1 跳邻居") --> H2("2 跳邻居") --> M("合并激活") --> R("重排")
+    H1 --> M
+
+    classDef process fill:#EEF2FF,stroke:#6366F1,color:#1E293B,stroke-width:1.5px;
+    classDef output fill:#F5F3FF,stroke:#8B5CF6,color:#4C1D95,stroke-width:1.5px;
+    class S,H1,H2,M process;
+    class R output;
