@@ -1,0 +1,7 @@
+flowchart TD
+    Q["查询"] --> T["分词与同义词"]
+    T --> IDF["IDF 词项打分"]
+    IDF --> PRIOR["先验、价值权重、树路由"]
+    PRIOR --> DIFFUSE["图扩散 1 至 2 跳"]
+    DIFFUSE --> RANK["排序与 confidence"]
+    RANK --> OUT["top-k 候选"]

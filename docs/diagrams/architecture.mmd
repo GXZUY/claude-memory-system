@@ -1,0 +1,14 @@
+flowchart TB
+    SS["SessionStart hook"] --> IDX["注入 MEMORY.md 索引"]
+    SS --> ST["注入 HANDOFF、LAST_SESSION 状态摘要"]
+    IDX --> Q["用户提问"]
+    Q --> RET["memory-retrieve.ps1"]
+    RET --> CAND["候选节点与 confidence"]
+    CAND --> VERIFY["回源验证文件"]
+    VERIFY --> ACT["执行或回答"]
+
+    SE["SessionEnd hook"] --> ARCH["归档 sessions"]
+    SE --> LAST["更新 LAST_SESSION、INDEX、HEALTH"]
+    SE --> MAINT["备份、lint、报告、Hebbian、保留分"]
+    ARCH --> SEM["人工或助手提炼语义节点"]
+    SEM -.->|"下一次会话"| IDX

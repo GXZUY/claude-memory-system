@@ -34,51 +34,23 @@ Claude Code 每次会话都是新的上下文。把所有历史塞进去，会�
 
 ## 架构一览
 
-```mermaid
-flowchart TD
-    subgraph SessionStart
-        SS["SessionStart hook"] --> IDX["注入 MEMORY.md 索引"]
-        SS --> ST["注入 HANDOFF、LAST_SESSION 状态摘要"]
-    end
+> 以下为静态 PNG，源文件在 [`docs/diagrams/`](docs/diagrams/)，修改后可重新导出，避免 GitHub Mermaid 渲染或浏览器翻译导致图不显示。
 
-    IDX --> Q["用户提问"]
-    Q --> RET["memory-retrieve.ps1"]
-    RET --> CAND["候选节点与 confidence"]
-    CAND --> VERIFY["回源验证文件"]
-    VERIFY --> ACT["执行或回答"]
+![整体架构](docs/diagrams/architecture.png)
 
-    subgraph SessionEnd
-        SE["SessionEnd hook"] --> ARCH["归档 sessions"]
-        SE --> LAST["更新 LAST_SESSION、INDEX、HEALTH"]
-        SE --> MAINT["备份、lint、报告、Hebbian、保留分"]
-    end
-
-    ARCH --> SEM["人工或助手提炼语义节点"]
-    SEM --> IDX
-```
+> 一次完整的记忆生命周期：上一次会话结束 → 归档/提炼 → 下一次会话注入 → 检索 → 回答。
 
 ### 检索流水线
 
-```mermaid
-flowchart LR
-    Q["查询"] --> T["分词与同义词"]
-    T --> IDF["IDF 词项打分"]
-    IDF --> PRIOR["先验、价值权重、树路由"]
-    PRIOR --> DIFFUSE["图扩散 1 至 2 跳"]
-    DIFFUSE --> RANK["排序与 confidence"]
-    RANK --> OUT["top-k 候选"]
-```
+![检索流水线](docs/diagrams/retrieval-pipeline.png)
+
+> 查询 → 分词与同义词 → IDF 词项打分 → 先验/价值权重/树路由 → 图扩散 → 排序与 confidence。
 
 ### 神经元启发层
 
-```mermaid
-flowchart LR
-    SEED["种子节点 top 8"] -->|"激活值 x 权重 x 0.3"| H1["1 跳邻居"]
-    H1 -->|"阈值 0.02、扇出 8"| H2["2 跳邻居"]
-    H1 --> MERGE["合并激活值"]
-    H2 --> MERGE
-    MERGE --> RERANK["重排"]
-```
+![神经元启发层](docs/diagrams/neuron-layer.png)
+
+> 种子节点按边权与衰减扩散到 1–2 跳邻居，再合并激活值并重排。
 
 ## 核心设计
 
@@ -204,6 +176,7 @@ claude-memory-system/
 ├─ GOVERNANCE.md             # 授权、隐私、删除、质量与所有权
 ├─ SECURITY.md               # 安全边界与漏洞报告
 ├─ docs/
+│  ├─ diagrams/              # 图表源文件（.mmd）与静态 PNG
 │  ├─ architecture.md        # 架构与设计取舍
 │  ├─ memory-model.md        # 节点格式与价值权重
 │  ├─ retrieval.md           # 检索算法与参数

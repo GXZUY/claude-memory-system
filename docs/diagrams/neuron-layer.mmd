@@ -1,0 +1,6 @@
+flowchart TD
+    SEED["种子节点 top 8"] -->|"激活值 x 权重 x 0.3"| H1["1 跳邻居"]
+    H1 -->|"阈值 0.02、扇出 8"| H2["2 跳邻居"]
+    H1 --> MERGE["合并激活值"]
+    H2 --> MERGE
+    MERGE --> RERANK["重排"]
