@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Root = 'C:\Users\xu\.claude\memory',
+    [string]$Root = (Join-Path $env:USERPROFILE '.claude\memory'),
     [int]$Days = 7,
     [int]$TopNodes = 10
 )
