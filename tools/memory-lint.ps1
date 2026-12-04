@@ -110,6 +110,7 @@ $header = @(
 
 Write-Output "Lint 完成：节点 $($files.Count)，错误 $errors，警告 $warnings"
 Write-Output "报告：$reportPath"
+Write-Output "LINT nodes=$($files.Count) errors=$errors warnings=$warnings"
 if ($errors -gt 0) {
     $report | Where-Object { $_ -like 'ERROR*' } | ForEach-Object { Write-Output $_ }
 }
