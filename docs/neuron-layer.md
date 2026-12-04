@@ -21,10 +21,14 @@
 | 神经元 | 记忆节点（一个主题一个文件） | `projects/`、`environment/`、`preferences/`、`runbooks/` |
 | 突触 | 带权关联边 | 正文 `[[name]]`、frontmatter `synapses:` |
 | 突触权重 | 0–1 的边权 | `[[name]] 0.8`；缺省 0.5 |
+| 边类型 | parent/contains 有向；related/same_as 对称；derived_from/leads_to 有向；contradicts 只标记 | 关联行或 `- type: [[name]]` |
 | 刺激 | 查询词 / 种子节点 | 检索结果 top `GraphSeeds` |
 | 激活值 | 节点分数 / 扩散值 | `memory-retrieve.ps1` |
 | 阈值 | 低于阈值不传播 | `GraphMinActivation`，默认 0.02 |
 | 扇出限制 | 每个节点最多取几条出边 | `GraphFanout`，默认 8 |
+| 扇出惩罚 | 按出度对数降低单条边有效强度（ACT-R `S − ln(fan)` 的工程版） | `GraphFanPenalty`，默认 0.05 |
+| 扇入聚合 | 多来源激活取 max；证据独立时可选 noisy-OR | `GraphCombine`，默认 `max` |
+| 父级摘要候选 | INDEX 行描述可直接产生候选节点 | `IndexCandidates`，默认开 |
 | 逐跳衰减 | 每跳乘一个系数 | `GraphDecay`，默认 0.3 |
 | 扩散跳数 | 1–2 跳 | `GraphHops`，默认 1 |
 | 长时程增强（LTP） | 共激活学习 | `memory-hebbian.ps1` |
@@ -46,18 +50,24 @@ activation(seed) = Score(seed) / max(Score)
 
 ### 2. 边解析
 
-`memory-retrieve.ps1` 只解析以下列标签开头的行：
+`memory-retrieve.ps1` 解析以下两类行：
 
 ```markdown
-- 关联：[[node-a]]、[[node-b]] 0.8
-- synapses: [[node-c]] 0.6
-- 突触：[[node-d]] 0.7
-- 关系：[[node-e]]
+- 关联：[[node-a]]、related: [[node-b]] 0.8
+- 突触：parent: [[node-c]] 0.6；derived_from: [[node-d]] 0.7
+- 关系：same_as: [[node-e]] 0.9
+- 关联：
+  - parent: [[node-f]]
+  - contradicts: [[node-g]]
 ```
 
 - `[[name]]` 后面的数字是边权；缺省 0.5，限制在 0–1。
+- 链接前可写类型前缀；未写类型的 `[[name]]` 按 `related` 处理。
+- `related` / `same_as` 对称：解析时自动补反向同权边（仅当目标节点存在）。
+- `parent` / `contains` / `derived_from` / `leads_to` / `supersedes` 按写入方向传播。
+- `contradicts` 只标记、不参与正激活，避免冲突关系反而抬高分数。
 - 同一目标重复出现时保留最大权重。
-- 然后合并 `synapses-learned.json`（Hebbian 学习结果），同样保留较大权重。
+- 然后合并 `synapses-learned.json`（Hebbian 学习结果）。sidecar 只存一个方向，检索时按对称关系补成双向。
 - 链接指向不存在的节点时忽略。
 
 > 注意：只有「关联 / synapses / 突触 / 关系」标签行里的 `[[...]]` 会进入图；正文其他位置的链接不会。这是为了避免叙述性链接把图弄乱。
@@ -70,15 +80,21 @@ for hop in 1..GraphHops:
     next = {}
     for src in frontier:
         if activation(src) < GraphMinActivation: continue
+        fanFactor = max(0, 1 − GraphFanPenalty × ln(max(1, outdegree(src))))
         for edge in top(GraphFanout) edges of src:
-            add = activation(src) × edge.weight × GraphDecay
+            add = activation(src) × edge.weight × GraphDecay × fanFactor
             if add < GraphMinActivation: continue
-            next[edge.target] += add
+            if edge.type == contradicts: continue
+            next[edge.target] = combine(next[edge.target], add)
     activation += next
     frontier = next
 ```
 
-defaults：`GraphHops=1`、`GraphFanout=8`、`GraphMinActivation=0.02`、`GraphDecay=0.3`。
+`combine` 默认取 `max`：关联边不是独立证据，noisy-OR 会高估多来源节点的激活。若边来源确实独立，可传 `-GraphCombine noisyor`（`1 − ∏(1 − pᵢ)`）；`-GraphCombine sum` 仅用于对照旧行为。
+
+扇出惩罚是 ACT-R 扇出效应的工程版：`S − ln(fan)` 在 ACT-R 中作用于对数尺度的关联强度；本系统边权是 0–1，因此用 `1 − λ·ln(fan)` 做有界缩放，`λ` 由 `-GraphFanPenalty` 控制（默认 0.05）。
+
+defaults：`GraphHops=1`、`GraphFanout=8`、`GraphMinActivation=0.02`、`GraphDecay=0.3`、`GraphFanPenalty=0.05`、`GraphCombine=max`、`IndexCandidates=on`。
 
 ### 4. 重排
 
@@ -167,19 +183,26 @@ R = e^(−t / S)
 | 能力 | 状态 |
 |---|---|
 | 图扩散激活 | 已实现，默认开启 |
-| Hebbian 共激活学习 | 已实现，SessionEnd 每 7 天更新 |
+| 边类型与同层对称 | 已实现：related/same_as 自动补反向边 |
+| 扇出惩罚 | 已实现，`GraphFanPenalty=0.05` |
+| 扇入 max / noisy-OR | 已实现，默认 max |
+| 父级摘要候选 | 已实现：INDEX 行可直接产生候选（`IndexCandidates`） |
+| Hebbian 共激活学习 | 已实现，SessionEnd 每 7 天更新；检索时补成双向 |
 | 巩固合并 | 已实现，默认 DryRun |
 | 保留分/软归档 | 已实现，默认只出报告 |
 | terminals 检索特征 | 预留，未启用 |
 | 在线学习（对话中实时改边） | 未实现 |
 | 生物真实性 | 不追求；只是工程隐喻 |
 
-**诚实结论：** 在开发留出集上，图扩散开启与关闭的 top-1/MRR 基本持平（29/30、MRR 0.978）。它目前的主要价值是**给关联节点一次召回机会**，而不是提升排序；Hebbian 也需要足够的检索日志才会显现效果。不要把它宣传成「神经网络记忆」。
+**诚实结论：** 在开发留出集与 sealed2 上，v2 的四组对照（max/noisy-OR × 扇出惩罚开关）top-1/MRR 均与旧实现持平，没有可测的排序提升；主要收益是语义正确性（对称边、类型化、避免裸 sum 高估）和可解释性。图扩散目前仍只是「给关联节点一次召回机会」，不要把它宣传成「神经网络记忆」。
 
 ## 参考
 
 - Collins, A. M., & Quillian, M. R. (1969). *Retrieval time from semantic memory.* Journal of Verbal Learning and Verbal Behavior, 8(2), 240–247. — 层级语义网络。
 - Collins, A. M., & Loftus, E. F. (1975). *A spreading-activation theory of semantic processing.* Psychological Review, 82(6), 407–428. — 扩散激活。
+- Anderson, J. R. (1974). *Retrieval of propositional information from long-term memory.* Cognitive Psychology, 6(4), 451–474. — 扇出效应（fan effect）。
+- Anderson, J. R., & Lebiere, C. (1998). *The Atomic Components of Thought.* Lawrence Erlbaum. — ACT-R 的关联强度 `S − ln(fan)`。
+- Pearl, J. (1988). *Probabilistic Reasoning in Intelligent Systems: Networks of Plausible Inference.* Morgan Kaufmann. — noisy-OR 聚合。
 - Tulving, E. (1972). *Episodic and semantic memory.* In E. Tulving & W. Donaldson (Eds.), Organization of Memory (pp. 381–403). Academic Press. — 情景/语义记忆区分。
 - Kanerva, P. (1988). *Sparse Distributed Memory.* MIT Press. — 稀疏分布式记忆。
 - McClelland, J. L., McNaughton, B. L., & O'Reilly, R. C. (1995). *Why there are complementary learning systems in the hippocampus and neocortex.* Psychological Review, 102(3), 419–457. — 互补学习系统（CLS）。

@@ -22,12 +22,17 @@
     [int]$GraphFanout = 8,
     [ValidateRange(0.0, 1.0)][double]$GraphMinActivation = 0.02,
     [ValidateRange(0.0, 1.0)][double]$GraphDecay = 0.3,
+    # 扇出惩罚（ACT-R 式 S - ln(fan)）与扇入聚合（max / noisy-OR，默认 max：关联边不独立）
+    [ValidateRange(0.0, 1.0)][double]$GraphFanPenalty = 0.05,
+    [ValidateSet('sum', 'max', 'noisyor')][string]$GraphCombine = 'max',
     # ---- 价值权重打分（默认开启）----
     [bool]$ValueWeights = $true,
     [ValidateRange(0.0, 2.0)][double]$ValueScale = 0.3,
     # ---- 树形索引软路由（默认开启，不硬剪枝）----
     [bool]$TreeBoost = $true,
     [ValidateRange(0.0, 2.0)][double]$TreeBoostScale = 0.3,
+    # 父级摘要（INDEX 行）作为独立候选：词面未命中的节点也可经索引描述进入候选池
+    [bool]$IndexCandidates = $true,
     # ---- 上下文作用域先验（可选）----
     [string]$ContextPath = '',
     [ValidateRange(0.0, 10.0)][double]$ScopeBoost = 6.0,
@@ -467,6 +472,41 @@ foreach ($d in $docs) {
     })
 }
 
+# 父级摘要（INDEX 行）作为独立候选：RAPTOR collapsed tree 的工程版
+# 词面候选已覆盖的节点不重复加；其余按索引行匹配度给一个低分候选，confidence=low
+if ($IndexCandidates -and $TreeBoost -and $indexBoost.Count -gt 0) {
+    $docByRel = @{}
+    foreach ($d in $docs) { $docByRel[$d.File.FullName.Substring($mem.Length + 1)] = $d }
+    $existingPaths = @{}
+    foreach ($r in $results) { $existingPaths[$r.Path] = $true }
+    foreach ($rel in @($indexBoost.Keys)) {
+        if ($existingPaths.ContainsKey($rel)) { continue }
+        if (-not $docByRel.ContainsKey($rel)) { continue }
+        $d = $docByRel[$rel]
+        $score = [double]$indexBoost[$rel] * $TreeBoostScale
+        if ($score -le 0) { continue }
+        $results.Add([pscustomobject]@{
+            Score          = [math]::Round($score, 2)
+            Semantic       = 0.0
+            MatchedCount   = 0
+            MaxLineMatches = 0
+            Confidence     = 'low'
+            Matched        = @()
+            Name           = $d.Name
+            Path           = $rel
+            Description    = $d.Desc
+            Role           = $d.Role
+            Scope          = $false
+            ScopeBoost     = 0.0
+            ScopePenalty   = 0.0
+            RolePrior      = 0.0
+            File           = $d.File
+            Body           = $d.Body
+        })
+        $existingPaths[$rel] = $true
+    }
+}
+
 $allSorted = @($results | Sort-Object Score -Descending)
 $sorted = @($allSorted | Select-Object -First $Top)
 
@@ -477,35 +517,61 @@ if ($Graph -and $allSorted.Count -gt 0) {
         if ($d.Name) { $docByName[$d.Name.ToLower()] = $d }
     }
 
+    # 关系类型化：parent/contains 有向；related/same_as 对称；derived_from/leads_to 有向；
+    # contradicts 只标记、不参与正激活。无类型前缀的 [[链接]] 按 related 处理。
+    $symmetricTypes = @('related', 'same_as')
+    $nonPositiveTypes = @('contradicts')
+    $linkPattern = '(?:(parent|contains|related|same_as|derived_from|leads_to|contradicts|supersedes)\s*[:：]?\s*)?\[\[([^\]]+)\]\](?:\s*([0-9.]+))?'
+    $headerPattern = '^\s*[-*]?\s*(突触|synapses|关联|关系)\s*[:：]'
+    $typedBulletPattern = '^\s*[-*]\s*(parent|contains|related|same_as|derived_from|leads_to|contradicts|supersedes)\s*[:：]'
+
     $edges = @{}
     foreach ($d in $docs) {
         if (-not $d.Name) { continue }
         $list = New-Object System.Collections.Generic.List[object]
         foreach ($line in ($d.Raw -split "`r?`n")) {
-            if ($line -notmatch '^\s*[-*]?\s*(突触|synapses|关联|关系)[：:]') { continue }
-            foreach ($m in [regex]::Matches($line, '\[\[([^\]]+)\]\](?:\s*([0-9.]+))?')) {
-                $target = $m.Groups[1].Value.Trim().ToLower()
+            if ($line -notmatch $headerPattern -and $line -notmatch $typedBulletPattern) { continue }
+            foreach ($m in [regex]::Matches($line, $linkPattern, 'IgnoreCase')) {
+                $rel = 'related'
+                if ($m.Groups[1].Success) { $rel = $m.Groups[1].Value.ToLower() }
+                $target = $m.Groups[2].Value.Trim().ToLower()
                 if (-not $target -or $target -eq $d.Name.ToLower()) { continue }
                 $w = 0.5
-                if ($m.Groups[2].Success) {
-                    try { $w = [double]$m.Groups[2].Value } catch { $w = 0.5 }
+                if ($m.Groups[3].Success) {
+                    try { $w = [double]$m.Groups[3].Value } catch { $w = 0.5 }
                 }
                 if ($w -gt 1.0) { $w = 1.0 }
                 if ($w -lt 0.0) { $w = 0.0 }
-                $list.Add([pscustomobject]@{ Target = $target; Weight = $w })
+                $list.Add([pscustomobject]@{ Target = $target; Weight = $w; Type = $rel })
             }
         }
         if ($list.Count -gt 0) { $edges[$d.Name.ToLower()] = $list }
+    }
+
+    # 同层关联对称：related / same_as 反向补一条同权边（仅在目标节点存在时）
+    foreach ($src in @($edges.Keys)) {
+        foreach ($e in $edges[$src]) {
+            if ($symmetricTypes -notcontains $e.Type) { continue }
+            if (-not $docByName.ContainsKey($e.Target)) { continue }
+            if (-not $edges.ContainsKey($e.Target)) { $edges[$e.Target] = New-Object System.Collections.Generic.List[object] }
+            $rev = $false
+            foreach ($re in $edges[$e.Target]) {
+                if ($re.Target -eq $src) { $rev = $true; if ($e.Weight -gt $re.Weight) { $re.Weight = $e.Weight }; break }
+            }
+            if (-not $rev) { $edges[$e.Target].Add([pscustomobject]@{ Target = $src; Weight = $e.Weight; Type = $e.Type }) }
+        }
     }
 
     # 同源重复边去重（保留最大权重）
     foreach ($k in @($edges.Keys)) {
         $map = @{}
         foreach ($e in $edges[$k]) {
-            if (-not $map.ContainsKey($e.Target) -or $e.Weight -gt $map[$e.Target]) { $map[$e.Target] = $e.Weight }
+            if (-not $map.ContainsKey($e.Target) -or $e.Weight -gt $map[$e.Target].Weight) {
+                $map[$e.Target] = [pscustomobject]@{ Weight = $e.Weight; Type = $e.Type }
+            }
         }
         $dedup = New-Object System.Collections.Generic.List[object]
-        foreach ($t in $map.Keys) { $dedup.Add([pscustomobject]@{ Target = $t; Weight = $map[$t] }) }
+        foreach ($t in $map.Keys) { $dedup.Add([pscustomobject]@{ Target = $t; Weight = $map[$t].Weight; Type = $map[$t].Type }) }
         $edges[$k] = $dedup
     }
 
@@ -522,16 +588,23 @@ if ($Graph -and $allSorted.Count -gt 0) {
                 $w = [double]$le.weight
                 if ($w -gt 1.0) { $w = 1.0 }
                 if ($w -le 0) { continue }
-                if (-not $edges.ContainsKey($s)) { $edges[$s] = New-Object System.Collections.Generic.List[object] }
-                $found = $false
-                foreach ($e in $edges[$s]) {
-                    if ($e.Target -eq $t) {
-                        if ($w -gt $e.Weight) { $e.Weight = $w }
-                        $found = $true
-                        break
+                # 共激活本身对称：sidecar 只存一个方向，检索时补成双向
+                $dirs = @(
+                    [pscustomobject]@{ S = $s; T = $t },
+                    [pscustomobject]@{ S = $t; T = $s }
+                )
+                foreach ($dir in $dirs) {
+                    if (-not $edges.ContainsKey($dir.S)) { $edges[$dir.S] = New-Object System.Collections.Generic.List[object] }
+                    $found = $false
+                    foreach ($e in $edges[$dir.S]) {
+                        if ($e.Target -eq $dir.T) {
+                            if ($w -gt $e.Weight) { $e.Weight = $w }
+                            $found = $true
+                            break
+                        }
                     }
+                    if (-not $found) { $edges[$dir.S].Add([pscustomobject]@{ Target = $dir.T; Weight = $w; Type = 'related' }) }
                 }
-                if (-not $found) { $edges[$s].Add([pscustomobject]@{ Target = $t; Weight = $w }) }
             }
         } catch { }
     }
@@ -559,14 +632,24 @@ if ($Graph -and $allSorted.Count -gt 0) {
             $act = [double]$frontier[$src]
             if ($act -lt $GraphMinActivation) { continue }
             if (-not $edges.ContainsKey($src)) { continue }
+            $fan = [Math]::Max(1, $edges[$src].Count)
+            $fanFactor = 1.0
+            if ($GraphFanPenalty -gt 0) { $fanFactor = [Math]::Max(0.0, 1.0 - $GraphFanPenalty * [Math]::Log($fan)) }
             $out = @($edges[$src] | Sort-Object Weight -Descending | Select-Object -First $GraphFanout)
             foreach ($e in $out) {
                 if (-not $docByName.ContainsKey($e.Target)) { continue }
                 if ($seedKeys.ContainsKey($e.Target)) { continue }
-                $add = $act * [double]$e.Weight * $GraphDecay
+                if ($nonPositiveTypes -contains $e.Type) { continue }
+                $add = $act * [double]$e.Weight * $GraphDecay * $fanFactor
                 if ($add -lt $GraphMinActivation) { continue }
                 if (-not $next.ContainsKey($e.Target)) { $next[$e.Target] = 0.0 }
-                $next[$e.Target] += $add
+                if ($GraphCombine -eq 'max') {
+                    if ($add -gt $next[$e.Target]) { $next[$e.Target] = $add }
+                } elseif ($GraphCombine -eq 'noisyor') {
+                    $next[$e.Target] = 1.0 - (1.0 - $next[$e.Target]) * (1.0 - $add)
+                } else {
+                    $next[$e.Target] += $add
+                }
             }
         }
         foreach ($k in @($next.Keys)) {

@@ -60,10 +60,13 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 | `-GraphFanout` | 8 | 每个节点最多取多少条出边 |
 | `-GraphMinActivation` | 0.02 | 低于该激活值不扩散 |
 | `-GraphDecay` | 0.3 | 每跳衰减 |
+| `-GraphFanPenalty` | 0.05 | 扇出惩罚系数（`1 − λ·ln(fan)`） |
+| `-GraphCombine` | `max` | 扇入聚合：`max` / `noisyor` / `sum`（对照用） |
 | `-ValueWeights` | 开 | 价值权重 |
 | `-ValueScale` | 0.3 | 价值分缩放 |
 | `-TreeBoost` | 开 | 软树路由 |
 | `-TreeBoostScale` | 0.3 | 索引描述加成缩放 |
+| `-IndexCandidates` | 开 | INDEX 行描述可直接产生候选节点 |
 | `-ContextPath` | 空 | 当前工作目录/项目路径；用于作用域先验 |
 | `-ScopeBoost` | 6.0 | 查询提到项目别名时的强加成分 |
 | `-WeakScopeBoost` | 3.5 | 只有 context、没有别名时的弱加成分 |
@@ -88,14 +91,18 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 
 1. 取排序前 `GraphSeeds` 个节点作为种子。
 2. 解析 `[[链接]]`、`synapses` 和 `synapses-learned.json`（Hebbian sidecar）。
-3. 每跳按边权 × `GraphDecay` 传播，低于 `GraphMinActivation` 停止。
-4. 每个节点最多保留 `GraphFanout` 条最强出边。
+3. 边按类型处理：`related`/`same_as` 自动补反向边；`parent`/`contains`/`derived_from`/`leads_to`/`supersedes` 按写入方向；`contradicts` 不参与正激活。未写类型的链接按 `related`。
+4. 每跳按边权 × `GraphDecay` × 扇出系数传播，低于 `GraphMinActivation` 停止。
+5. 扇出系数为 `max(0, 1 − GraphFanPenalty·ln(outdegree))`；多来源扇入默认取 `max`，可选 `noisyor`（`1 − ∏(1 − pᵢ)`）或 `sum`（对照）。
+6. 每个节点最多保留 `GraphFanout` 条最强出边；Hebbian sidecar 在检索时补成双向。
 
-图扩散让关联节点参与召回，但不改变「必须回源验证」的规则。
+图扩散让关联节点参与召回，但不改变「必须回源验证」的规则。v2 的对称/类型化/聚合修正在开发留出集与 sealed2 上没有可测的排序变化，属于语义正确性改进。
 
 ## 软树路由
 
 `-TreeBoost` 解析各 `INDEX.md` 的行级描述：如果查询词命中某行的描述，就给该行链接的目标节点加分（scale 0.3）。这是**软路由**，不做硬剪枝——硬剪枝有召回损失风险。
+
+`-IndexCandidates`（默认开）进一步允许索引行**直接产生候选**：如果索引描述命中查询、但目标节点本身没有词项命中，就按索引匹配度给一个低分候选（`confidence=low`）。这是 RAPTOR collapsed tree 的工程版，避免「摘要里有、正文里没有」的节点完全进不了候选池。已命中节点不重复添加。
 
 ## 上下文作用域先验
 

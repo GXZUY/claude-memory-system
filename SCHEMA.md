@@ -51,6 +51,7 @@ metadata:
 - 会话日志是情景记录，不进入语义记忆索引。
 - 事实必须有来源和日期；未验证的标 `provisional`。
 - 记忆之间用 `[[name]]` 关联；支持中英文别名。
+- 关系类型：`parent`/`contains`/`derived_from`/`leads_to`/`supersedes` 有向；`related`/`same_as` 对称（检索时自动补反向边）；`contradicts` 只标记、不参与正激活。未写类型的 `[[name]]` 按 `related` 处理。
 - `scope: private` 或 `sensitivity: high` 的节点默认不参与检索（`-IncludePrivate` 可显式包含）。
 - 删除/归档用 `tools/memory-forget.ps1`：默认移动到 `archive/`，同步清理索引和 `[[链接]]`，审计写入 `archive/DELETIONS.md`；`-Purge` 才真正删除。
 

@@ -69,7 +69,21 @@ Cormack, G. V., Clarke, C. L. A., & Buettcher, S. (2009). *Reciprocal Rank Fusio
 
 Hebb, D. O. (1949). *The Organization of Behavior: A Neuropsychological Theory.* New York: Wiley.
 
-**用在哪：** `memory-hebbian.ps1` 从检索日志学习「经常被同时召回」的节点对，写入 `synapses-learned.json`；这是对 Hebbian「同时激活的神经元连接增强」的工程类比，不是生物模型复刻。
+**用在哪：** `memory-hebbian.ps1` 从检索日志学习「经常被同时召回」的节点对，写入 `synapses-learned.json`；这是对 Hebbian「同时激活的神经元连接增强」的工程类比，不是生物模型复刻。共激活对称，检索时 sidecar 的一个方向会补成双向。
+
+### ACT-R 扇出效应
+
+Anderson, J. R. (1974). *Retrieval of propositional information from long-term memory.* Cognitive Psychology, 6(4), 451–474.
+
+Anderson, J. R., & Lebiere, C. (1998). *The Atomic Components of Thought.* Lawrence Erlbaum.
+
+**用在哪：** `GraphFanPenalty` 的扇出惩罚。ACT-R 的关联强度为 `S − ln(fan)`；本系统边权是 0–1，改用 `1 − λ·ln(fan)` 做有界缩放，只取「扇出越大、单条边越弱」的结论，不直接照搬对数尺度。
+
+### noisy-OR
+
+Pearl, J. (1988). *Probabilistic Reasoning in Intelligent Systems: Networks of Plausible Inference.* Morgan Kaufmann.
+
+**用在哪：** `-GraphCombine noisyor` 的扇入聚合 `1 − ∏(1 − pᵢ)`。默认用 `max`，因为记忆里的关联边不是独立证据；noisy-OR 作为可选项保留。
 
 <a id="neuron-refs"></a>
 ## 神经元与认知架构

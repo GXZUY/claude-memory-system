@@ -22,10 +22,13 @@
     [int]$GraphFanout = 8,
     [ValidateRange(0.0, 1.0)][double]$GraphMinActivation = 0.02,
     [ValidateRange(0.0, 1.0)][double]$GraphDecay = 0.3,
+    [ValidateRange(0.0, 1.0)][double]$GraphFanPenalty = 0.05,
+    [ValidateSet('sum', 'max', 'noisyor')][string]$GraphCombine = 'max',
     [bool]$ValueWeights = $true,
     [ValidateRange(0.0, 2.0)][double]$ValueScale = 0.3,
     [bool]$TreeBoost = $true,
-    [ValidateRange(0.0, 2.0)][double]$TreeBoostScale = 0.3
+    [ValidateRange(0.0, 2.0)][double]$TreeBoostScale = 0.3,
+    [bool]$IndexCandidates = $true
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,8 +42,8 @@ $cases = $jsonText | ConvertFrom-Json
 function Invoke-Retrieve([string]$q, [string]$ctx = '') {
     $raw = & $retriever -Query $q -Top $Top -NoLog -Json -Root $Root -Scorer $Scorer -Strict:$Strict -UseAliases:$UseAliases -NoLineGate:$NoLineGate `
         -Rerank:$Rerank -RerankCandidates $RerankCandidates -RerankBlend $RerankBlend -EmbedModel $EmbedModel -OllamaHost $OllamaHost `
-        -Graph:$Graph -GraphSeeds $GraphSeeds -GraphHops $GraphHops -GraphFanout $GraphFanout -GraphMinActivation $GraphMinActivation -GraphDecay $GraphDecay `
-        -ValueWeights:$ValueWeights -ValueScale $ValueScale -TreeBoost:$TreeBoost -TreeBoostScale $TreeBoostScale -ContextPath $ctx -ScopeBoost $ScopeBoost -WeakScopeBoost $WeakScopeBoost -ScopePenalty $ScopePenalty -RolePrior $RolePrior
+        -Graph:$Graph -GraphSeeds $GraphSeeds -GraphHops $GraphHops -GraphFanout $GraphFanout -GraphMinActivation $GraphMinActivation -GraphDecay $GraphDecay -GraphFanPenalty $GraphFanPenalty -GraphCombine $GraphCombine `
+        -ValueWeights:$ValueWeights -ValueScale $ValueScale -TreeBoost:$TreeBoost -TreeBoostScale $TreeBoostScale -IndexCandidates:$IndexCandidates -ContextPath $ctx -ScopeBoost $ScopeBoost -WeakScopeBoost $WeakScopeBoost -ScopePenalty $ScopePenalty -RolePrior $RolePrior
     return ($raw | ConvertFrom-Json)
 }
 
