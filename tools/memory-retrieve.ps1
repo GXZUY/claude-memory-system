@@ -27,6 +27,9 @@
     # ---- 树形索引软路由（默认开启，不硬剪枝）----
     [bool]$TreeBoost = $true,
     [ValidateRange(0.0, 2.0)][double]$TreeBoostScale = 0.3,
+    # ---- 上下文作用域先验（可选）----
+    [string]$ContextPath = '',
+    [ValidateRange(0.0, 10.0)][double]$ScopeBoost = 4.0,
     [switch]$IncludePrivate
 )
 
@@ -172,6 +175,18 @@ function Get-ValuePrior([string]$raw) {
     return $score
 }
 
+function Test-ScopeMatch([string]$contextPath, [string]$ownerPath) {
+    if (-not $contextPath -or -not $ownerPath) { return $false }
+    $ctx = $contextPath.Trim().Trim('"').Trim("'").Trim('`').TrimEnd('\')
+    $owner = $ownerPath.Trim().Trim('"').Trim("'").Trim('`').TrimEnd('\')
+    if (-not $ctx -or -not $owner) { return $false }
+    if ($owner.Equals($ctx, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    # 只允许“上下文位于节点归属目录内”，避免用户主目录这类过宽前缀
+    $ownerDepth = ($owner -split '\\').Count
+    if ($ownerDepth -lt 4) { return $false }
+    return $ctx.StartsWith($owner + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Get-Cosine([double[]]$a, [double[]]$b) {
     $n = [Math]::Min($a.Length, $b.Length)
     $dot = 0.0; $na = 0.0; $nb = 0.0
@@ -196,14 +211,16 @@ foreach ($f in $files) {
     if (-not $IncludePrivate -and $raw -match '(?m)^\s*(scope:\s*private|sensitivity:\s*high|private:\s*true)\s*$') { continue }
     $name = ''
     $desc = ''
+    $owner = ''
     if ($raw -match '(?m)^name:\s*(.+)$') { $name = $Matches[1].Trim() }
     if ($raw -match '(?m)^description:\s*(.+)$') { $desc = $Matches[1].Trim() }
+    if ($raw -match '(?m)^\s*[-*]?\s*归属[：:]\s*`?([A-Za-z]:\\[^\r\n`（(]+)') { $owner = $Matches[1].Trim().TrimEnd('\') }
     $body = $raw -replace '(?s)^---.*?---\s*', ''
     # 只索引名称、描述和正文；frontmatter 的 node_type/metadata 等 schema 字段不参与匹配
     $searchText = ($name + "`n" + $desc + "`n" + $body).ToLower()
     $wlen = [double]($name.Length * 3 + $desc.Length * 2 + $body.Length)
     $lines = @($name, $desc) + @($body -split "`r?`n")
-    $docs += [pscustomobject]@{ File = $f; Raw = $raw; Name = $name; Desc = $desc; Body = $body; WLen = $wlen; SearchText = $searchText; Lines = $lines }
+    $docs += [pscustomobject]@{ File = $f; Raw = $raw; Name = $name; Desc = $desc; Owner = $owner; Body = $body; WLen = $wlen; SearchText = $searchText; Lines = $lines }
 }
 
 # 树形索引软路由：解析 INDEX.md 行级描述，给命中行指向的节点加分（不剪枝）
@@ -304,6 +321,8 @@ foreach ($d in $docs) {
         $relDoc = $d.File.FullName.Substring($mem.Length + 1)
         if ($indexBoost.ContainsKey($relDoc)) { $treeBoostValue = [double]$indexBoost[$relDoc] * $TreeBoostScale }
     }
+    $scopeBoostValue = 0.0
+    if ($ContextPath -and (Test-ScopeMatch $ContextPath $d.Owner)) { $scopeBoostValue = $ScopeBoost }
 
     # 严格模式：多词查询要求至少两个词项在同一行共现；默认候选模式不做此过滤
     if ($Strict -and -not $NoLineGate -and @($terms).Count -ge 3 -and $maxLineMatches -lt 2) { continue }
@@ -324,12 +343,12 @@ foreach ($d in $docs) {
         }
         if ($bm25 -le 0) { continue }
         # BM25 为主，先验只占 0.1 倍
-        $score = $bm25 + 0.1 * $prior + $valueBoost + $treeBoostValue
+        $score = $bm25 + 0.1 * $prior + $valueBoost + $treeBoostValue + $scopeBoostValue
         $semanticValue = $bm25
     } else {
         # 自定义打分：语义相关性门控；先验只做小幅加权（与 SCHEMA 的 0.10 一致）
         if ($semantic -le $MinRelevance) { continue }
-        $score = $semantic + 0.1 * $prior + $valueBoost + $treeBoostValue
+        $score = $semantic + 0.1 * $prior + $valueBoost + $treeBoostValue + $scopeBoostValue
         $semanticValue = $semantic
     }
 
@@ -350,6 +369,8 @@ foreach ($d in $docs) {
         Name           = $d.Name
         Path           = $d.File.FullName.Substring($mem.Length + 1)
         Description    = $d.Desc
+        Scope          = [bool]($scopeBoostValue -gt 0)
+        ScopeBoost     = [math]::Round($scopeBoostValue, 2)
         File           = $d.File
         Body           = $d.Body
     })
@@ -483,6 +504,8 @@ if ($Graph -and $allSorted.Count -gt 0) {
                 Name           = $d.Name
                 Path           = $d.File.FullName.Substring($mem.Length + 1)
                 Description    = $d.Desc
+                Scope          = $false
+                ScopeBoost     = 0.0
                 File           = $d.File
                 Body           = $d.Body
             }
@@ -552,6 +575,7 @@ if ($Rerank -and $allSorted.Count -gt 0) {
 if ($Json) {
     [ordered]@{
         query   = $Query
+        context = $ContextPath
         results = @($sorted | ForEach-Object {
             $item = [ordered]@{
                 name         = $_.Name
@@ -561,6 +585,8 @@ if ($Json) {
                 matchedCount   = $_.MatchedCount
                 maxLineMatches = $_.MaxLineMatches
                 confidence     = $_.Confidence
+                scope          = [bool]($_.Scope)
+                scopeBoost     = $_.ScopeBoost
                 matched        = @($_.Matched)
                 description  = $_.Description
             }

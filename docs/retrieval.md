@@ -34,8 +34,10 @@ prior   = 重要度 / 10
 valueBoost = value × 0.3
 treeBoost  = 索引行描述命中 × 0.3
 
-score = semantic + 0.1 × prior + valueBoost + treeBoost
+score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 ```
+
+`scopeBoost` 仅在传入 `-ContextPath` 且节点 `归属` 路径匹配时生效，默认 4.0；不传时为 0。
 
 `value` 的定义见 [memory-model.md](memory-model.md#价值权重)。
 
@@ -62,6 +64,8 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost
 | `-ValueScale` | 0.3 | 价值分缩放 |
 | `-TreeBoost` | 开 | 软树路由 |
 | `-TreeBoostScale` | 0.3 | 索引描述加成缩放 |
+| `-ContextPath` | 空 | 当前工作目录/项目路径；用于作用域先验 |
+| `-ScopeBoost` | 4.0 | 节点归属路径匹配时的加成分 |
 | `-NoLog` | 关 | 不写检索日志 |
 
 ## 置信度
@@ -88,6 +92,16 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost
 ## 软树路由
 
 `-TreeBoost` 解析各 `INDEX.md` 的行级描述：如果查询词命中某行的描述，就给该行链接的目标节点加分（scale 0.3）。这是**软路由**，不做硬剪枝——硬剪枝有召回损失风险。
+
+## 上下文作用域先验
+
+多项目记忆里，同一个问题（「后端端口」「登录凭证」「框架版本号」）可能同时命中多个项目。传入 `-ContextPath`（当前工作目录或正在讨论的项目路径）时：
+
+- 节点 `归属` 路径与上下文相等，或上下文位于其下，加 `-ScopeBoost`（默认 4.0）；
+- 宽路径（如用户主目录）只允许精确匹配，避免把所有项目都加上；
+- 不传 `-ContextPath` 时行为不变。
+
+在 sealed3（20 条带 context 的查询）上，top1 从 11/20 提升到 17/20；无 context 的 sealed2 保持 11/20。调用方应只在有明确项目上下文时传这个参数。
 
 ## 同义词
 

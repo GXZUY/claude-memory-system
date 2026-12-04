@@ -3,6 +3,8 @@
     [string]$CasesFile = '',
     [ValidateSet('custom', 'bm25')][string]$Scorer = 'custom',
     [string]$Root = (Join-Path $env:USERPROFILE '.claude\memory'),
+    [string]$ContextPath = '',
+    [ValidateRange(0.0, 10.0)][double]$ScopeBoost = 4.0,
     [switch]$Strict,
     [switch]$NoLineGate,
     [switch]$Rerank,
@@ -30,11 +32,11 @@ if (-not $CasesFile) { $CasesFile = Join-Path $scriptDir 'memory-eval-cases.json
 $jsonText = [IO.File]::ReadAllText($CasesFile, [Text.Encoding]::UTF8)
 $cases = $jsonText | ConvertFrom-Json
 
-function Invoke-Retrieve([string]$q) {
+function Invoke-Retrieve([string]$q, [string]$ctx = '') {
     $raw = & $retriever -Query $q -Top $Top -NoLog -Json -Root $Root -Scorer $Scorer -Strict:$Strict -NoLineGate:$NoLineGate `
         -Rerank:$Rerank -RerankCandidates $RerankCandidates -RerankBlend $RerankBlend -EmbedModel $EmbedModel -OllamaHost $OllamaHost `
         -Graph:$Graph -GraphSeeds $GraphSeeds -GraphHops $GraphHops -GraphFanout $GraphFanout -GraphMinActivation $GraphMinActivation -GraphDecay $GraphDecay `
-        -ValueWeights:$ValueWeights -ValueScale $ValueScale -TreeBoost:$TreeBoost -TreeBoostScale $TreeBoostScale
+        -ValueWeights:$ValueWeights -ValueScale $ValueScale -TreeBoost:$TreeBoost -TreeBoostScale $TreeBoostScale -ContextPath $ctx -ScopeBoost $ScopeBoost
     return ($raw | ConvertFrom-Json)
 }
 
@@ -46,7 +48,9 @@ $top2 = 0
 $mrr = 0.0
 
 foreach ($case in $cases.positives) {
-    $r = Invoke-Retrieve $case.query
+    $ctx = [string]$case.context
+    if (-not $ctx) { $ctx = $ContextPath }
+    $r = Invoke-Retrieve $case.query $ctx
     $names = @($r.results | ForEach-Object { $_.name })
     $rank = 0
     for ($i = 0; $i -lt $names.Count; $i++) {
