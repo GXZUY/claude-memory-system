@@ -338,7 +338,36 @@ try {
         $line = "- [$($now.ToString('yyyy-MM-dd HH:mm')) $topic]($fileName) — $cwd`n"
         [IO.File]::AppendAllText($indexFile, $line, (New-Object Text.UTF8Encoding($false)))
 
-        $maint = Invoke-Maintenance $mem ([bool]$SkipMaintenance) $SessionId
+        # 先写 HEALTH 基线：即使维护超时/异常，健康文件也不会停留在上一次会话
+        $healthBase = @(
+            '# 记忆健康',
+            '',
+            "- 上次归档：$($now.ToString('yyyy-MM-dd HH:mm:ss'))",
+            "- 会话ID：$SessionId",
+            "- 归属：$cwd",
+            "- 归档文件：sessions/$fileName",
+            "- 消息数：$($messages.Count)",
+            "- 模型：$modelText",
+            "- 私人模式：$(if ($private) { 'on' } else { 'off' })",
+            "- 写入锁：$(if ($locked) { 'ok' } else { 'timeout' })",
+            '- 维护：pending',
+            '- 最近备份：',
+            '- 状态：ok'
+        ) -join "`n"
+        [IO.File]::WriteAllText((Join-Path $mem 'HEALTH.md'), $healthBase, (New-Object Text.UTF8Encoding($false)))
+
+        $maint = [ordered]@{
+            backup = 'skipped'; lint = 'skipped'; report = 'skipped'; hebbian = 'skipped';
+            retention = 'skipped'; changes = 'skipped'; sensitive = 'skipped'; latestBackup = ''
+        }
+        try {
+            $result = Invoke-Maintenance $mem ([bool]$SkipMaintenance) $SessionId
+            if ($result) { $maint = $result }
+        } catch {
+            $maint.backup = 'fail'; $maint.lint = 'fail'; $maint.report = 'fail'
+            $maint.hebbian = 'fail'; $maint.retention = 'fail'; $maint.changes = 'fail'; $maint.sensitive = 'fail'
+        }
+
         $health = @(
             '# 记忆健康',
             '',

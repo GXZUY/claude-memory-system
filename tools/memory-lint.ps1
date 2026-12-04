@@ -96,6 +96,30 @@ if (Test-Path -LiteralPath $indexPath) {
     Add-Result 'ERROR' 'MEMORY.md 不存在'
 }
 
+# HEALTH.md 与 sessions/INDEX.md 最后一条归档时间保持一致
+$healthPath = Join-Path $mem 'HEALTH.md'
+$sessionsIndexPath = Join-Path $mem 'sessions\INDEX.md'
+if (Test-Path -LiteralPath $sessionsIndexPath) {
+    $indexLines = Get-Content -LiteralPath $sessionsIndexPath -Encoding UTF8
+    $lastIndexLine = $indexLines | Where-Object { $_ -match '^-\s*\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}' } | Select-Object -Last 1
+    if ($lastIndexLine) {
+        if (Test-Path -LiteralPath $healthPath) {
+            $healthText = [IO.File]::ReadAllText($healthPath, [Text.Encoding]::UTF8)
+            if ($healthText -match '上次归档：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})') {
+                $healthStamp = $Matches[1]
+                if ($lastIndexLine -match '^-\s*\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})') {
+                    $indexStamp = $Matches[1]
+                    if ($healthStamp -ne $indexStamp) {
+                        Add-Result 'WARN' "HEALTH.md 上次归档 $healthStamp 与 sessions/INDEX.md 最后一条 $indexStamp 不一致"
+                    }
+                }
+            }
+        } else {
+            Add-Result 'WARN' 'HEALTH.md 不存在，但 sessions/INDEX.md 有归档记录'
+        }
+    }
+}
+
 $reportPath = Join-Path $mem 'LINT-REPORT.md'
 $header = @(
     '# 记忆 Lint 报告',
