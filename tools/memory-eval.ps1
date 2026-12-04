@@ -4,7 +4,10 @@
     [ValidateSet('custom', 'bm25')][string]$Scorer = 'custom',
     [string]$Root = (Join-Path $env:USERPROFILE '.claude\memory'),
     [string]$ContextPath = '',
-    [ValidateRange(0.0, 10.0)][double]$ScopeBoost = 4.0,
+    [ValidateRange(0.0, 10.0)][double]$ScopeBoost = 6.0,
+    [ValidateRange(0.0, 10.0)][double]$WeakScopeBoost = 3.5,
+    [ValidateRange(0.0, 10.0)][double]$ScopePenalty = 3.0,
+    [ValidateRange(0.0, 10.0)][double]$RolePrior = 3.0,
     [switch]$Strict,
     [switch]$NoLineGate,
     [switch]$Rerank,
@@ -36,7 +39,7 @@ function Invoke-Retrieve([string]$q, [string]$ctx = '') {
     $raw = & $retriever -Query $q -Top $Top -NoLog -Json -Root $Root -Scorer $Scorer -Strict:$Strict -NoLineGate:$NoLineGate `
         -Rerank:$Rerank -RerankCandidates $RerankCandidates -RerankBlend $RerankBlend -EmbedModel $EmbedModel -OllamaHost $OllamaHost `
         -Graph:$Graph -GraphSeeds $GraphSeeds -GraphHops $GraphHops -GraphFanout $GraphFanout -GraphMinActivation $GraphMinActivation -GraphDecay $GraphDecay `
-        -ValueWeights:$ValueWeights -ValueScale $ValueScale -TreeBoost:$TreeBoost -TreeBoostScale $TreeBoostScale -ContextPath $ctx -ScopeBoost $ScopeBoost
+        -ValueWeights:$ValueWeights -ValueScale $ValueScale -TreeBoost:$TreeBoost -TreeBoostScale $TreeBoostScale -ContextPath $ctx -ScopeBoost $ScopeBoost -WeakScopeBoost $WeakScopeBoost -ScopePenalty $ScopePenalty -RolePrior $RolePrior
     return ($raw | ConvertFrom-Json)
 }
 

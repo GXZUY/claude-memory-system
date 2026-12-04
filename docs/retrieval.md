@@ -37,7 +37,7 @@ treeBoost  = 索引行描述命中 × 0.3
 score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 ```
 
-`scopeBoost` 仅在传入 `-ContextPath` 且节点 `归属` 路径匹配时生效，默认 4.0；不传时为 0。
+`scopeBoost` 仅在传入 `-ContextPath` 且节点 `归属` 路径匹配时生效；查询含项目别名时走强门控（默认 6.0，其他具体项目 -3，overview/report 由 RolePrior 3.0 调整），无别名时只加 `WeakScopeBoost 3.5`；不传 context 时为 0。别名来自节点 `aliases:` 字段。
 
 `value` 的定义见 [memory-model.md](memory-model.md#价值权重)。
 
@@ -65,7 +65,10 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 | `-TreeBoost` | 开 | 软树路由 |
 | `-TreeBoostScale` | 0.3 | 索引描述加成缩放 |
 | `-ContextPath` | 空 | 当前工作目录/项目路径；用于作用域先验 |
-| `-ScopeBoost` | 4.0 | 节点归属路径匹配时的加成分 |
+| `-ScopeBoost` | 6.0 | 查询提到项目别名时的强加成分 |
+| `-WeakScopeBoost` | 3.5 | 只有 context、没有别名时的弱加成分 |
+| `-ScopePenalty` | 3.0 | 强门控下对其他具体项目的减分 |
+| `-RolePrior` | 3.0 | overview +3 / report/test -3 |
 | `-NoLog` | 关 | 不写检索日志 |
 
 ## 置信度
@@ -95,13 +98,14 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 
 ## 上下文作用域先验
 
-多项目记忆里，同一个问题（「后端端口」「登录凭证」「框架版本号」）可能同时命中多个项目。传入 `-ContextPath`（当前工作目录或正在讨论的项目路径）时：
+多项目记忆里，同一个问题（「后端端口」「登录凭证」「框架版本号」）可能同时命中多个项目。检索支持两档作用域门控：
 
-- 节点 `归属` 路径与上下文相等，或上下文位于其下，加 `-ScopeBoost`（默认 4.0）；
-- 宽路径（如用户主目录）只允许精确匹配，避免把所有项目都加上；
-- 不传 `-ContextPath` 时行为不变。
+- **强门控**：查询里出现项目别名（如「轻客管家」「静阅」「社区互助」）时，匹配项目加 `-ScopeBoost`（默认 6.0），其他具体项目减 `-ScopePenalty`（3.0），`overview` 加 `-RolePrior`、`report/test` 减 `-RolePrior`（3.0）。
+- **弱门控**：查询没有别名、但传了 `-ContextPath` 时，只给匹配项目加 `-WeakScopeBoost`（3.5），不做惩罚。
 
-在 sealed3（20 条带 context 的查询）上，top1 从 11/20 提升到 17/20；无 context 的 sealed2 保持 11/20。调用方应只在有明确项目上下文时传这个参数。
+宽路径（如用户主目录）只允许精确匹配，避免把所有项目都加上；不传 context、查询也没有别名时行为不变。节点可用 `aliases:` 声明别名，`role:` 声明角色（overview / report / test / runbook / design / implementation），`variant:` 标记版本。
+
+评估：sealed3 20/20、sealed4 20/20、sealed5（独立 held-out）19/20；sealed2 无 context 13/20。调用方应只在有明确项目上下文时传 `-ContextPath`。
 
 ## 同义词
 

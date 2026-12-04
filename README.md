@@ -209,7 +209,7 @@ claude-memory-system/
 
 ## 检索与评估
 
-默认打分是可解释的组合分：词项相关性（IDF 加权）+ 0.1 × 先验（重要度/状态/时间）+ 价值权重（scale 0.3）+ 软树路由（scale 0.3），并可做 1–2 跳图扩散。支持 `-ContextPath` 作用域先验（默认 `-ScopeBoost 4.0`），用于多项目歧义；不传时行为不变。结果带 `confidence`，低置信度必须回源验证。
+默认打分是可解释的组合分：词项相关性（IDF 加权）+ 0.1 × 先验（重要度/状态/时间）+ 价值权重（scale 0.3）+ 软树路由（scale 0.3），并可做 1–2 跳图扩散。支持**别名作用域门控**：查询出现项目别名时强门控（`-ScopeBoost 6.0` / `-ScopePenalty 3.0` / `-RolePrior 3.0`），只有 context 时弱加分（`-WeakScopeBoost 3.5`）；不传 context 时行为不变。结果带 `confidence`，低置信度必须回源验证。
 
 在开发留出集（30 条）上，默认配置 top-1 为 29/30、MRR 0.978；合成库 8/8。实验性的本地 `bge-m3` 重排没有收益且伤害 top-1，默认关闭。详细数据与复现方法见 [docs/evaluation.md](docs/evaluation.md)。
 

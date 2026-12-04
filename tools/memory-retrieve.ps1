@@ -29,7 +29,10 @@
     [ValidateRange(0.0, 2.0)][double]$TreeBoostScale = 0.3,
     # ---- 上下文作用域先验（可选）----
     [string]$ContextPath = '',
-    [ValidateRange(0.0, 10.0)][double]$ScopeBoost = 4.0,
+    [ValidateRange(0.0, 10.0)][double]$ScopeBoost = 6.0,
+    [ValidateRange(0.0, 10.0)][double]$WeakScopeBoost = 3.5,
+    [ValidateRange(0.0, 10.0)][double]$ScopePenalty = 3.0,
+    [ValidateRange(0.0, 10.0)][double]$RolePrior = 3.0,
     [switch]$IncludePrivate
 )
 
@@ -206,21 +209,25 @@ $docs = @()
 foreach ($f in $files) {
     $raw = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
     # 评估/报告类元节点不参与检索，避免其内容（查询样例、指标）污染召回
-    if ($raw -match '(?m)^retrieval:\s*exclude\s*$') { continue }
+    if ($raw -match '(?m)^\s*retrieval:\s*exclude\s*$') { continue }
     # 私人/高敏感节点默认不参与检索
     if (-not $IncludePrivate -and $raw -match '(?m)^\s*(scope:\s*private|sensitivity:\s*high|private:\s*true)\s*$') { continue }
     $name = ''
     $desc = ''
     $owner = ''
+    $role = ''
+    $aliases = @()
     if ($raw -match '(?m)^name:\s*(.+)$') { $name = $Matches[1].Trim() }
     if ($raw -match '(?m)^description:\s*(.+)$') { $desc = $Matches[1].Trim() }
     if ($raw -match '(?m)^\s*[-*]?\s*归属[：:]\s*`?([A-Za-z]:\\[^\r\n`（(]+)') { $owner = $Matches[1].Trim().TrimEnd('\') }
+    if ($raw -match '(?m)^\s*role:\s*([A-Za-z_-]+)\s*$') { $role = $Matches[1].Trim().ToLower() }
+    if ($raw -match '(?m)^\s*aliases:\s*(.+)$') { $aliases = @($Matches[1] -split '[,，]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
     $body = $raw -replace '(?s)^---.*?---\s*', ''
     # 只索引名称、描述和正文；frontmatter 的 node_type/metadata 等 schema 字段不参与匹配
     $searchText = ($name + "`n" + $desc + "`n" + $body).ToLower()
     $wlen = [double]($name.Length * 3 + $desc.Length * 2 + $body.Length)
     $lines = @($name, $desc) + @($body -split "`r?`n")
-    $docs += [pscustomobject]@{ File = $f; Raw = $raw; Name = $name; Desc = $desc; Owner = $owner; Body = $body; WLen = $wlen; SearchText = $searchText; Lines = $lines }
+    $docs += [pscustomobject]@{ File = $f; Raw = $raw; Name = $name; Desc = $desc; Owner = $owner; Role = $role; Aliases = $aliases; Body = $body; WLen = $wlen; SearchText = $searchText; Lines = $lines }
 }
 
 # 树形索引软路由：解析 INDEX.md 行级描述，给命中行指向的节点加分（不剪枝）
@@ -279,6 +286,45 @@ foreach ($t in $terms) {
     $df[$t] = $n
 }
 
+# 查询别名 -> 项目作用域（self-query / entity-linking 风格）
+$aliasOwners = @{}
+foreach ($d in $docs) {
+    if (-not $d.Owner -or -not $d.Aliases -or @($d.Aliases).Count -eq 0) { continue }
+    foreach ($a in @($d.Aliases)) {
+        $key = ([string]$a).ToLower()
+        if ($key.Length -lt 2) { continue }
+        if (-not $aliasOwners.ContainsKey($key)) { $aliasOwners[$key] = New-Object System.Collections.Generic.List[string] }
+        if (-not $aliasOwners[$key].Contains($d.Owner)) { $aliasOwners[$key].Add($d.Owner) }
+    }
+}
+$queryLower = $Query.ToLower()
+$aliasOwnerList = New-Object System.Collections.Generic.List[string]
+foreach ($a in @($aliasOwners.Keys)) {
+    $hit = $false
+    if ($a -match '^[a-z0-9_-]+$') {
+        $pat = '(?i)(^|[^a-z0-9])' + [regex]::Escape($a) + '([^a-z0-9]|$)'
+        if ($queryLower -match $pat) { $hit = $true }
+    } elseif ($queryLower.Contains($a)) {
+        $hit = $true
+    }
+    if ($hit) {
+        foreach ($o in $aliasOwners[$a]) {
+            if (-not $aliasOwnerList.Contains($o)) { $aliasOwnerList.Add($o) }
+        }
+    }
+}
+# 共享别名（如“静阅”同时指 Spring/Servlet 版）用 context 缩小到一个项目
+if ($ContextPath -and $aliasOwnerList.Count -gt 1) {
+    $ctxOwners = @($aliasOwnerList | Where-Object { Test-ScopeMatch $ContextPath $_ })
+    if ($ctxOwners.Count -gt 0) {
+        $aliasOwnerList = New-Object System.Collections.Generic.List[string]
+        foreach ($o in $ctxOwners) { $aliasOwnerList.Add($o) }
+    }
+}
+$aliasMode = ($aliasOwnerList.Count -gt 0)
+$aliasOwnerSet = @{}
+foreach ($o in $aliasOwnerList) { $aliasOwnerSet[$o.ToLower()] = $true }
+
 $results = New-Object System.Collections.Generic.List[object]
 
 foreach ($d in $docs) {
@@ -322,7 +368,22 @@ foreach ($d in $docs) {
         if ($indexBoost.ContainsKey($relDoc)) { $treeBoostValue = [double]$indexBoost[$relDoc] * $TreeBoostScale }
     }
     $scopeBoostValue = 0.0
-    if ($ContextPath -and (Test-ScopeMatch $ContextPath $d.Owner)) { $scopeBoostValue = $ScopeBoost }
+    $scopePenaltyValue = 0.0
+    $rolePriorValue = 0.0
+    if ($aliasMode) {
+        if ($d.Owner -and $aliasOwnerSet.ContainsKey($d.Owner.ToLower())) {
+            $scopeBoostValue = $ScopeBoost
+        } elseif ($d.Owner -and $ScopePenalty -gt 0) {
+            $ownerDepth = ($d.Owner -split '\\').Count
+            if ($ownerDepth -ge 4) { $scopePenaltyValue = $ScopePenalty }
+        }
+        if ($RolePrior -gt 0 -and $d.Role) {
+            if ($d.Role -eq 'overview') { $rolePriorValue = $RolePrior }
+            elseif ($d.Role -eq 'report' -or $d.Role -eq 'test') { $rolePriorValue = -$RolePrior }
+        }
+    } elseif ($ContextPath -and (Test-ScopeMatch $ContextPath $d.Owner)) {
+        $scopeBoostValue = $WeakScopeBoost
+    }
 
     # 严格模式：多词查询要求至少两个词项在同一行共现；默认候选模式不做此过滤
     if ($Strict -and -not $NoLineGate -and @($terms).Count -ge 3 -and $maxLineMatches -lt 2) { continue }
@@ -343,12 +404,12 @@ foreach ($d in $docs) {
         }
         if ($bm25 -le 0) { continue }
         # BM25 为主，先验只占 0.1 倍
-        $score = $bm25 + 0.1 * $prior + $valueBoost + $treeBoostValue + $scopeBoostValue
+        $score = $bm25 + 0.1 * $prior + $valueBoost + $treeBoostValue + $scopeBoostValue - $scopePenaltyValue + $rolePriorValue
         $semanticValue = $bm25
     } else {
         # 自定义打分：语义相关性门控；先验只做小幅加权（与 SCHEMA 的 0.10 一致）
         if ($semantic -le $MinRelevance) { continue }
-        $score = $semantic + 0.1 * $prior + $valueBoost + $treeBoostValue + $scopeBoostValue
+        $score = $semantic + 0.1 * $prior + $valueBoost + $treeBoostValue + $scopeBoostValue - $scopePenaltyValue + $rolePriorValue
         $semanticValue = $semantic
     }
 
@@ -369,8 +430,11 @@ foreach ($d in $docs) {
         Name           = $d.Name
         Path           = $d.File.FullName.Substring($mem.Length + 1)
         Description    = $d.Desc
+        Role           = $d.Role
         Scope          = [bool]($scopeBoostValue -gt 0)
         ScopeBoost     = [math]::Round($scopeBoostValue, 2)
+        ScopePenalty   = [math]::Round($scopePenaltyValue, 2)
+        RolePrior      = [math]::Round($rolePriorValue, 2)
         File           = $d.File
         Body           = $d.Body
     })
@@ -504,8 +568,11 @@ if ($Graph -and $allSorted.Count -gt 0) {
                 Name           = $d.Name
                 Path           = $d.File.FullName.Substring($mem.Length + 1)
                 Description    = $d.Desc
+                Role           = $d.Role
                 Scope          = $false
                 ScopeBoost     = 0.0
+                ScopePenalty   = 0.0
+                RolePrior      = 0.0
                 File           = $d.File
                 Body           = $d.Body
             }
@@ -574,8 +641,11 @@ if ($Rerank -and $allSorted.Count -gt 0) {
 
 if ($Json) {
     [ordered]@{
-        query   = $Query
-        context = $ContextPath
+        query        = $Query
+        context      = $ContextPath
+        scopeBoost   = $ScopeBoost
+        scopePenalty = $ScopePenalty
+        rolePrior    = $RolePrior
         results = @($sorted | ForEach-Object {
             $item = [ordered]@{
                 name         = $_.Name
@@ -585,8 +655,11 @@ if ($Json) {
                 matchedCount   = $_.MatchedCount
                 maxLineMatches = $_.MaxLineMatches
                 confidence     = $_.Confidence
+                role           = $_.Role
                 scope          = [bool]($_.Scope)
                 scopeBoost     = $_.ScopeBoost
+                scopePenalty   = $_.ScopePenalty
+                rolePrior      = $_.RolePrior
                 matched        = @($_.Matched)
                 description  = $_.Description
             }
