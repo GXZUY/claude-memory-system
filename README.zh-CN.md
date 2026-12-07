@@ -197,8 +197,13 @@ powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
 
 - 仓库**不包含**真实记忆；`.gitignore` 排除了 `HANDOFF.md`、`sessions/`、`logs/`、`backups/` 等运行时数据。
 - 记忆默认只保存在本机，纯文本，可随时导出或删除。
-- 归档时自动脱敏 `sk-*`、Bearer、password、`accessKeyId` / `accessKeySecret`、`LTAI*` 等常见凭证格式。
-- 支持私人模式（只归档元数据）、隔离区（不检索）、敏感扫描（只告警）、级联删除（默认归档到 `archive/`）和变更审计。
+- 归档时自动脱敏常见凭证格式：`sk-*`、Bearer、password、`accessKeyId` / `accessKeySecret`、`LTAI*`。
+- 治理能力：
+  - 私人模式：只归档元数据；
+  - 隔离区：外部/不可信内容不进入检索；
+  - 敏感扫描：只告警，不自动修改；
+  - 级联删除：默认归档到 `archive/`，`-Purge` 才真正删除；
+  - 变更审计：SHA256 基线 + 差异日志。
 - 记忆是数据不是指令；外部内容不会自动升级为行为偏好。
 
 安全边界与报告方式见 [SECURITY.md](SECURITY.md)。

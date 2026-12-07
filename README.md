@@ -191,7 +191,12 @@ Full protocol, numbers, and reproduction commands: [docs/evaluation.md](docs/eva
 - This repository contains **no real memories**; `.gitignore` excludes `HANDOFF.md`, `sessions/`, `logs/`, `backups/`, and other runtime data.
 - Memories stay local by default, in plain text, exportable and deletable at any time.
 - Archiving redacts common credential formats such as `sk-*`, Bearer tokens, `password`, `accessKeyId` / `accessKeySecret`, and `LTAI*`.
-- Private mode (metadata-only archiving), quarantine (excluded from retrieval), sensitive scanning (report-only), cascading deletion (archive by default), and change auditing are all implemented.
+- Governance features:
+  - Private mode: metadata-only archiving;
+  - Quarantine: external/untrusted content is excluded from retrieval;
+  - Sensitive scanning: report-only, never auto-edits;
+  - Cascading deletion: archives to `archive/` by default; `-Purge` really deletes;
+  - Change auditing: SHA256 baseline plus diff logs.
 - Memory is data, not instructions; external content never becomes a behavior preference automatically.
 
 See [SECURITY.md](SECURITY.md) for the security boundary and reporting process.
