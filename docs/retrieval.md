@@ -8,7 +8,7 @@
  │ 2. 扫描记忆节点（排除 index/meta/private/quarantine/archive）
  │ 3. 计算词项相关性（IDF 加权）+ 先验 + 价值权重 + 软树路由
  │ 4. 实体门槛：查询命中领域别名键时，候选必须命中主题词
- │ 5. 锚点排序：SpecificMatches（稀有词覆盖）优先，其次 Score
+ │ 5. 锚点排序：LatinTitleMatches → TitleDescMatches → SpecificMatches → Score 优先
  │ 6. 神经元补充：从锚点做 PPR/2 跳扩散（只补充，不参与锚点排名）
  ▼
 锚点 top-k（name / path / score / match / confidence）

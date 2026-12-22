@@ -469,8 +469,17 @@ foreach ($d in $docs) {
 
     # 稀有查询词覆盖数：用于锚点排序，避免“记忆/系统”这类泛词靠词频压过“演示/视频/风格”这类具体词
     $specificMatches = 0
+    $titleDescMatches = 0
+    $latinMatches = 0
+    $latinTitleMatches = 0
+    $titleText = ($d.Name + ' ' + $d.Desc + ' ' + $d.AliasText).ToLower()
     foreach ($t in $terms) {
         if (-not $t) { continue }
+        if ($titleText.Contains($t)) { $titleDescMatches++ }
+        if ($t -match '^[a-z0-9][a-z0-9_.\-]*$' -and $t.Length -ge 2) {
+            if ($titleText.Contains($t)) { $latinTitleMatches++ }
+            if ($d.SearchText.Contains($t)) { $latinMatches++ }
+        }
         if ($df.ContainsKey($t) -and $df[$t] -gt 0 -and $df[$t] -le $gateMaxDf -and $d.SearchText.Contains($t)) { $specificMatches++ }
     }
 
@@ -508,6 +517,7 @@ foreach ($d in $docs) {
     } elseif ($matchedTerms.Count -ge 3) {
         $confidence = 'medium'
     }
+    if ($latinMatches -ge 1 -and $matchedTerms.Count -ge 2) { $confidence = 'high' }
 
     $results.Add([pscustomobject]@{
         Score          = [math]::Round($score, 2)
@@ -515,6 +525,9 @@ foreach ($d in $docs) {
         MatchedCount   = $matchedTerms.Count
         MaxLineMatches = $maxLineMatches
         SpecificMatches = $specificMatches
+        TitleDescMatches = $titleDescMatches
+        LatinMatches = $latinMatches
+        LatinTitleMatches = $latinTitleMatches
         Confidence     = $confidence
         Matched        = @($matchedTerms)
         Name           = $d.Name
@@ -588,10 +601,11 @@ if ($NeuronV3 -and $EntityGate -and $topicTerms.Count -gt 0 -and $strongTopic.Co
         $entityGateActive = $true
     }
 }
-$anchorPool = @($anchorPool | Sort-Object -Property SpecificMatches, Score -Descending)
+$anchorPool = @($anchorPool | Sort-Object -Property LatinTitleMatches, LatinMatches, TitleDescMatches, SpecificMatches, Score -Descending)
 $anchorSnapshot = @($anchorPool | Select-Object -First ([Math]::Max($AnchorTop, 5)))
-$maxAnchorScore = 1.0
-if ($anchorSnapshot.Count -gt 0 -and [double]$anchorSnapshot[0].Score -gt 0) { $maxAnchorScore = [double]$anchorSnapshot[0].Score }
+$maxAnchorScore = 0.0
+foreach ($r in $anchorSnapshot) { if ([double]$r.Score -gt $maxAnchorScore) { $maxAnchorScore = [double]$r.Score } }
+if ($maxAnchorScore -le 0) { $maxAnchorScore = 1.0 }
 $anchorGap = 1.0
 if ($anchorSnapshot.Count -gt 1) {
     $anchorGap = [math]::Round(([double]$anchorSnapshot[0].Score - [double]$anchorSnapshot[1].Score) / $maxAnchorScore, 3)
@@ -606,6 +620,9 @@ foreach ($a in $anchorSnapshot) {
         MatchedCount   = $a.MatchedCount
         MaxLineMatches = $a.MaxLineMatches
         SpecificMatches = $a.SpecificMatches
+        TitleDescMatches = $a.TitleDescMatches
+        LatinMatches = $a.LatinMatches
+        LatinTitleMatches = $a.LatinTitleMatches
         Confidence     = $a.Confidence
         Matched        = @($a.Matched)
         Description    = $a.Description
@@ -1024,6 +1041,9 @@ if ($Json) {
                 matchedCount   = $_.MatchedCount
                 maxLineMatches = $_.MaxLineMatches
                 specificMatches = $_.SpecificMatches
+                titleDescMatches = $_.TitleDescMatches
+                latinMatches = $_.LatinMatches
+                latinTitleMatches = $_.LatinTitleMatches
                 confidence     = $_.Confidence
                 role           = $_.Role
                 matched        = @($_.Matched)
@@ -1050,6 +1070,9 @@ if ($Json) {
                 matchedCount   = $_.MatchedCount
                 maxLineMatches = $_.MaxLineMatches
                 specificMatches = $_.SpecificMatches
+                titleDescMatches = $_.TitleDescMatches
+                latinMatches = $_.LatinMatches
+                latinTitleMatches = $_.LatinTitleMatches
                 confidence     = $_.Confidence
                 role           = $_.Role
                 scope          = [bool]($_.Scope)
