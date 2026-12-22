@@ -121,11 +121,15 @@ powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
 | 模块 | 脚本 | 说明 |
 |---|---|---|
 | 会话注入 | `hooks/session-start.ps1` | 输出 `[MEMORY-HOOK v1]`，注入索引与交接状态 |
+| 检索钩子 | `hooks/memory-candidates.ps1` | 每次提问注入最多 3 条经门控的锚点 + 神经元补充（PPR/2 跳，带 `via` 路径） |
+| 写入守卫 | `hooks/memory-lint-guard.ps1` | 修改记忆 Markdown 后自动 lint 并回传结果 |
+| 阅读学习 | `hooks/memory-read-log.ps1` | 记录记忆节点实际被 Read 的事件；Hebbian 以真实阅读（1.0）为主、检索共现（0.2）为辅 |
+| 归档兜底 | `hooks/memory-archive-sweep.ps1` | SessionStart 时补归档当前项目漏掉的会话 |
 | 会话归档 | `hooks/session-end.ps1` | 归档 v2：user/assistant/tool_use/tool_result、模型与 token；私人模式只存元数据 |
-| 检索 | `tools/memory-retrieve.ps1` | IDF 加权词项打分 + 先验 + 价值权重 + 图扩散 + 软树路由，输出 confidence |
-| 评估 | `tools/memory-eval.ps1` | 留出集 / 合成库的 top-k 与 MRR 评估 |
+| 检索 | `tools/memory-retrieve.ps1` | IDF 加权词项 + 别名 + 实体门槛 + 稀有词锚点排序 + 先验 + 价值权重 + 软树路由；输出 `anchors` / `supplements` |
+| 评估 | `tools/memory-eval.ps1`、`tools/memory-eval-anchor.ps1` | top-k/MRR 评估 + 锚点/补充/负例端到端检查 |
 | 维护 | `backup-memory.ps1`、`memory-lint.ps1`、`memory-changes.ps1` | 备份、断链/超大索引检查、SHA256 变更审计 |
-| 巩固 | `memory-consolidate.ps1`、`memory-hebbian.ps1`、`memory-retention.ps1` | 节点合并、共激活学习、保留分与软归档 |
+| 巩固 | `memory-consolidate.ps1`、`memory-hebbian.ps1`、`memory-retention.ps1`、`memory-link.ps1`、`memory-distill.ps1` | 节点合并、真实阅读共激活、保留分与软归档、写入期接线建议、枢纽蒸馏候选 |
 | 治理 | `memory-forget.ps1`、`memory-private.ps1`、`memory-quarantine.ps1`、`memory-scan-sensitive.ps1`、`memory-export.ps1` | 级联删除、私人模式、隔离区、敏感扫描、导出 |
 | 报告 | `memory-retrieval-report.ps1` | 热门节点、低置信度查询、相似节点对、过期节点 |
 
@@ -173,9 +177,10 @@ powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
 评估是仓库的一部分，不是事后补的。
 
 - 当前开发留出集（30 条，2026-12-04）基线：**top-1 23/30、top-2 26/30、MRR 0.839**。
-- sealed6 只评一次：**top-1 19/20、top-2 20/20、MRR 0.975**；难负例 8/8、普通负例 2/5。
-- 常被引用的 29/30 是节点扩写前旧语料的成绩，不可直接比较。下降来自语料漂移（同一端口/账号出现在多个项目节点），不是检索回归。
-- 实验性的本地 `bge-m3` 重排没有收益，默认关闭。
+- 2026-12-21 描述与语料修复后：dev holdout **30/30**、sealed2 **20/20**（均已调参，top-2/MRR 1.000）、cases 19/19。
+- 未调参检查：sealed6 复跑 **18/20**（原 19/20）；新建 sealed7 只跑一次 **20/20**（top-2/MRR 1.000）。
+- 2026-12-04 基线为 23/30、14/20；这次提升来自节点描述/关键词修复，不是打分器改动。旧 29/30 早于语料扩写，不可直接比较。
+- 本地 bge-m3 重排无收益，默认关闭。
 
 完整协议、数据与复现命令见 [docs/evaluation.md](docs/evaluation.md)。
 

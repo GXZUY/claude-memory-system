@@ -28,7 +28,7 @@ function Apply-Topics([string]$s, [string[]]$topics) {
 }
 
 function Invoke-Maintenance([string]$memRoot, [bool]$skip, [string]$sessionId) {
-    $result = [ordered]@{ backup = 'skipped'; lint = 'skipped'; report = 'skipped'; hebbian = 'skipped'; retention = 'skipped'; changes = 'skipped'; sensitive = 'skipped'; latestBackup = '' }
+    $result = [ordered]@{ backup = 'skipped'; lint = 'skipped'; report = 'skipped'; hebbian = 'skipped'; retention = 'skipped'; changes = 'skipped'; sensitive = 'skipped'; eval = 'skipped'; latestBackup = '' }
     if ($skip) { return $result }
     $tools = Join-Path $memRoot 'tools'
     if (-not (Test-Path -LiteralPath $tools)) { return $result }
@@ -111,6 +111,16 @@ function Invoke-Maintenance([string]$memRoot, [bool]$skip, [string]$sessionId) {
         } catch { $result.sensitive = 'fail' }
     }
 
+    $evalReport = Join-Path $memRoot 'EVAL-REPORT.md'
+    $evalOld = (-not (Test-Path -LiteralPath $evalReport)) -or
+        ((Get-Item -LiteralPath $evalReport).LastWriteTime -lt (Get-Date).AddDays(-7))
+    if ($evalOld) {
+        try {
+            & (Join-Path $tools 'memory-eval-report.ps1') -Root $memRoot | Out-Null
+            $result.eval = 'ok'
+        } catch { $result.eval = 'fail' }
+    }
+
     return $result
 }
 
@@ -168,6 +178,7 @@ try {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             try { $o = $line | ConvertFrom-Json } catch { continue }
             if ($o.isSidechain) { continue }
+            if ($o.isCompactSummary) { continue }
             if ($o.type -ne 'user' -and $o.type -ne 'assistant') { continue }
             if (-not $cwd -and $o.cwd) { $cwd = [string]$o.cwd }
             if ($o.message.model) { [void]$models.Add([string]$o.message.model) }
@@ -358,14 +369,14 @@ try {
 
         $maint = [ordered]@{
             backup = 'skipped'; lint = 'skipped'; report = 'skipped'; hebbian = 'skipped';
-            retention = 'skipped'; changes = 'skipped'; sensitive = 'skipped'; latestBackup = ''
+            retention = 'skipped'; changes = 'skipped'; sensitive = 'skipped'; eval = 'skipped'; latestBackup = ''
         }
         try {
             $result = Invoke-Maintenance $mem ([bool]$SkipMaintenance) $SessionId
             if ($result) { $maint = $result }
         } catch {
             $maint.backup = 'fail'; $maint.lint = 'fail'; $maint.report = 'fail'
-            $maint.hebbian = 'fail'; $maint.retention = 'fail'; $maint.changes = 'fail'; $maint.sensitive = 'fail'
+            $maint.hebbian = 'fail'; $maint.retention = 'fail'; $maint.changes = 'fail'; $maint.sensitive = 'fail'; $maint.eval = 'fail'
         }
 
         $health = @(
@@ -379,7 +390,7 @@ try {
             "- 模型：$modelText",
             "- 私人模式：$(if ($private) { 'on' } else { 'off' })",
             "- 写入锁：$(if ($locked) { 'ok' } else { 'timeout' })",
-            "- 维护：backup=$($maint.backup) / lint=$($maint.lint) / report=$($maint.report) / hebbian=$($maint.hebbian) / retention=$($maint.retention) / changes=$($maint.changes) / sensitive=$($maint.sensitive)",
+            "- 维护：backup=$($maint.backup) / lint=$($maint.lint) / report=$($maint.report) / hebbian=$($maint.hebbian) / retention=$($maint.retention) / changes=$($maint.changes) / sensitive=$($maint.sensitive) / eval=$($maint.eval)",
             "- 最近备份：$($maint.latestBackup)",
             '- 状态：ok'
         ) -join "`n"

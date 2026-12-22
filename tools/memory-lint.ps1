@@ -15,7 +15,7 @@ function Add-Result([string]$level, [string]$msg) {
 }
 
 $excludeDirs = @('sessions', 'backups', 'tools', 'archive', 'quarantine')
-$skipNames = @('MEMORY.md','HANDOFF.md','LAST_SESSION.md','SCHEMA.md','GOVERNANCE.md','HEALTH.md','TEST-QUESTIONS.md','LINT-REPORT.md','RETRIEVAL-REPORT.md','RETENTION-REPORT.md','SENSITIVE-REPORT.md')
+$skipNames = @('MEMORY.md','HANDOFF.md','LAST_SESSION.md','SCHEMA.md','GOVERNANCE.md','HEALTH.md','TEST-QUESTIONS.md','LINT-REPORT.md','RETRIEVAL-REPORT.md','RETENTION-REPORT.md','SENSITIVE-REPORT.md','EVAL-REPORT.md')
 
 $files = Get-ChildItem -LiteralPath $mem -Recurse -File -Filter '*.md' -ErrorAction SilentlyContinue | Where-Object {
     $rel = $_.FullName.Substring($mem.Length + 1)

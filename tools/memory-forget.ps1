@@ -40,7 +40,7 @@ if ($Name -match '[\\/]') {
 if (-not $target) { throw "找不到记忆节点：$Name" }
 
 $rel = Get-RelPath $target.FullName
-$reserved = @('MEMORY.md', 'HANDOFF.md', 'LAST_SESSION.md', 'SCHEMA.md', 'GOVERNANCE.md', 'HEALTH.md', 'TEST-QUESTIONS.md', 'LINT-REPORT.md')
+$reserved = @('MEMORY.md', 'HANDOFF.md', 'LAST_SESSION.md', 'SCHEMA.md', 'GOVERNANCE.md', 'HEALTH.md', 'TEST-QUESTIONS.md', 'LINT-REPORT.md', 'EVAL-REPORT.md')
 if ($reserved -contains $target.Name -or $target.Name -eq 'INDEX.md') {
     throw "拒绝删除保留文件：$rel"
 }

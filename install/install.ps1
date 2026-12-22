@@ -30,24 +30,23 @@ if (-not (Test-Path -LiteralPath (Join-Path $mem 'MEMORY.md'))) {
 }
 
 $psExe = (Get-Command powershell.exe -ErrorAction Stop).Source
+function New-Hook([string]$name, [int]$timeout, [string]$matcher = '') {
+    $h = [ordered]@{
+        type    = 'command'
+        command = $psExe
+        args    = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $hooksDir $name))
+        timeout = $timeout
+    }
+    if ($matcher) { return @{ matcher = $matcher; hooks = @($h) } }
+    return @{ hooks = @($h) }
+}
 $settings = [ordered]@{
     hooks = [ordered]@{
-        SessionStart = @(@{
-            hooks = @(@{
-                type    = 'command'
-                command = $psExe
-                args    = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $hooksDir 'session-start.ps1'))
-                timeout = 20
-            })
-        })
-        SessionEnd = @(@{
-            hooks = @(@{
-                type    = 'command'
-                command = $psExe
-                args    = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $hooksDir 'session-end.ps1'))
-                timeout = 120
-            })
-        })
+        SessionStart      = @((New-Hook 'session-start.ps1' 20), (New-Hook 'memory-archive-sweep.ps1' 30))
+        UserPromptSubmit  = @(New-Hook 'memory-candidates.ps1' 15)
+        PostToolUse       = @((New-Hook 'memory-lint-guard.ps1' 15 'Write|Edit'), (New-Hook 'memory-read-log.ps1' 10 'Read'))
+        SessionEnd        = @(New-Hook 'session-end.ps1' 120)
+        PreCompact        = @(New-Hook 'pre-compact.ps1' 20)
     }
 }
 

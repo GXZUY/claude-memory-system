@@ -79,6 +79,13 @@
 
 结论：v2 的修正在这批评测集上**没有可测的排序提升**，但也没有下降；变化体现在图专属候选的激活值和语义正确性（例如「静阅自习室怎么预约」的图候选 `dev-environment` 从 0.39 降到 0.14，排序未变）。保留默认配置的理由是「不伤害现有排序 + 语义更正确」，不是「指标更好」。图扩散对 top-1 的影响本来就很小，评估集对这类改动不敏感。
 
+### 2026-12-21 回归修复与独立检查
+
+- 修复前：dev holdout 21/30、sealed2 11/20；补节点描述与 n-gram 过滤后：holdout 30/30、sealed2 20/20、cases 19/19（top-2/MRR 1.000）。
+- 两套主集已参与调参，只算 dev 成绩；未据此调参的 sealed6 复跑为 18/20（2026-12-04 为 19/20）。
+- 新建 sealed7（20 正 + 5 简单负 + 8 难负）：`-UseAliases` 跑一次，top-1 20/20、top-2 20/20、MRR 1.000，普通负例 1/5、难负 8/8；未据此调参，也不纳入周报。
+- 周报工具 `memory-eval-report.ps1` 以 `-UseAliases` 跑 holdout + sealed2，写 `EVAL-REPORT.md` 与 `logs/eval-history.jsonl`；指标变差标 REGRESSION。
+
 ## 结论
 
 1. **默认配置足够好**：图扩散 + 价值权重 + 树路由在开发留出集上把 top-1 从 28/30 提升到 29/30，且不伤害 sealed2。
@@ -112,6 +119,25 @@ powershell -File tools\memory-eval.ps1 `
 ```
 
 评估脚本输出每条的排名、命中节点和总分，最后汇总 top-1 / top-2 / MRR。
+
+## 锚点/补充评测（v3）
+
+`memory-eval-anchor.ps1` 用同一套门控检查钩子真正会注入什么：
+
+```powershell
+powershell -File tools\memory-eval-anchor.ps1 `
+  -CasesFile tools\memory-eval-anchor.json `
+  -Root "$env:USERPROFILE\.claude\memory"
+```
+
+指标：
+
+- `anchorHit`：正例中至少一个期望锚点进入注入列表。
+- `supplementHit`：期望补充是否出现在神经元补充列表。
+- `negativePass`：负例是否静默（无锚点）。
+- 用例文件支持 `expectAnchors` / `expectSupplements` / `negative`。
+
+模板仓库自带 `tools/memory-eval-anchor.json` 示例；个人语料可在本地另建用例集，不要提交真实项目名。
 
 ## 注意
 

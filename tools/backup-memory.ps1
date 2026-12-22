@@ -19,6 +19,16 @@ if (-not $IncludeSessions) {
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $zip = Join-Path $backupDir "memory-$stamp.zip"
 Compress-Archive -Path ($items | ForEach-Object { $_.FullName }) -DestinationPath $zip -CompressionLevel Optimal -Force
+$zipItem = Get-Item -LiteralPath $zip -ErrorAction SilentlyContinue
+if (-not $zipItem -or $zipItem.Length -le 0) {
+    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    throw "备份失败：生成的 zip 为空（$zip）"
+}
+
+# 清理历史空包，避免占用 Keep 名额
+Get-ChildItem -LiteralPath $backupDir -Filter 'memory-*.zip' -File | Where-Object { $_.Length -le 0 } | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+}
 
 $old = Get-ChildItem -LiteralPath $backupDir -Filter 'memory-*.zip' -File |
     Sort-Object LastWriteTime -Descending |

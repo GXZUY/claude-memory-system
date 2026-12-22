@@ -46,6 +46,14 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $claude 'hooks\session-start.ps1'))) { throw 'session-start.ps1 was not installed' }
     }
 
+    Invoke-Check 'install wires all memory hooks' {
+        $out = Invoke-PS (Join-Path $repo 'install\install.ps1') @('-ClaudeHome', $claude, '-ShowSettings')
+        $text = $out -join "`n"
+        foreach ($h in @('session-start.ps1', 'memory-archive-sweep.ps1', 'memory-candidates.ps1', 'memory-lint-guard.ps1', 'memory-read-log.ps1', 'session-end.ps1', 'pre-compact.ps1')) {
+            if ($text -notmatch [regex]::Escape($h)) { throw "settings snippet missing $h" }
+        }
+    }
+
     Invoke-Check 'template lint' {
         $out = Invoke-PS (Join-Path $mem 'tools\memory-lint.ps1') @('-Root', $mem)
         $text = $out -join "`n"
@@ -62,6 +70,13 @@ try {
         $text = $out -join "`n"
         if ($text -notmatch 'top1=3/3') { throw 'expected top1=3/3' }
         if ($text -notmatch 'falseRecall=0/2') { throw 'expected falseRecall=0/2' }
+    }
+
+    Invoke-Check 'anchor evaluation example' {
+        $out = Invoke-PS (Join-Path $mem 'tools\memory-eval-anchor.ps1') @('-CasesFile', (Join-Path $repo 'tools\memory-eval-anchor.json'), '-Root', $mem)
+        $text = $out -join "`n"
+        if ($text -notmatch 'anchorHit=1 / 1') { throw ('expected anchorHit=1/1' + "`n" + $text) }
+        if ($text -notmatch 'negativePass=1 / 1') { throw ('expected negativePass=1/1' + "`n" + $text) }
     }
 
     Invoke-Check 'session-start hook' {

@@ -39,7 +39,15 @@
     [ValidateRange(0.0, 10.0)][double]$WeakScopeBoost = 3.5,
     [ValidateRange(0.0, 10.0)][double]$ScopePenalty = 3.0,
     [ValidateRange(0.0, 10.0)][double]$RolePrior = 3.0,
-    [switch]$IncludePrivate
+    [switch]$IncludePrivate,
+    # ---- 神经元层 v3：锚点 + 补充通道（2026-12-22）----
+    [bool]$NeuronV3 = $true,
+    [bool]$EntityGate = $true,
+    [int]$AnchorTop = 2,
+    [int]$SupplementTop = 4,
+    [ValidateRange(0.0, 1.0)][double]$SupplementMinActivation = 0.05,
+    [ValidateRange(0.0, 1.0)][double]$PPRRestart = 0.5,
+    [int]$PPRIterations = 30
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,15 +82,17 @@ function Get-QueryTerms([string]$q, [bool]$useAliases) {
         $stopChars = [regex]::Unescape('\u7684\u4e86\u662f\u5417\u5462\u5427\u554a\u5440')
         $s = $s.Trim($stopChars.ToCharArray())
         if (-not $s) { continue }
+        # 2026-12-21: 过滤含虚词/代词/疑问字的 n-gram，避免“希望我”“望我”这类跨词噪声
+        $ngramStopRe = [regex]::Unescape('[\u7684\u4e86\u662f\u5417\u5462\u5427\u554a\u5440\u6211\u4f60\u4ed6\u5979\u5b83\u4eec\u548c\u8fd9\u90a3\u54ea\u600e\u4e48\u4ec0\u8c01\u628a\u88ab\u8ba9\u7ed9\u5c31\u90fd\u4e5f\u8fd8\u5f88\u53c8\u518d]')
         if ($s.Length -eq 2) {
             $terms.Add($s)
         } elseif ($s.Length -eq 3) {
             # \u4e09\u5b57\u8bcd\u4e5f\u8865\u4e8c\u5143\u7ec4\uff0c\u907f\u514d\u201c\u7684\u8def\u5f84\u201d\u8fd9\u7c7b\u6574\u4f53\u8bcd\u541e\u6389\u201c\u8def\u5f84\u201d
             $terms.Add($s)
-            for ($i = 0; $i -le $s.Length - 2; $i++) { $terms.Add($s.Substring($i, 2)) }
+            for ($i = 0; $i -le $s.Length - 2; $i++) { $g = $s.Substring($i, 2); if ($g -notmatch $ngramStopRe) { $terms.Add($g) } }
         } elseif ($s.Length -gt 3) {
-            for ($i = 0; $i -le $s.Length - 2; $i++) { $terms.Add($s.Substring($i, 2)) }
-            for ($i = 0; $i -le $s.Length - 3; $i++) { $terms.Add($s.Substring($i, 3)) }
+            for ($i = 0; $i -le $s.Length - 2; $i++) { $g = $s.Substring($i, 2); if ($g -notmatch $ngramStopRe) { $terms.Add($g) } }
+            for ($i = 0; $i -le $s.Length - 3; $i++) { $g = $s.Substring($i, 3); if ($g -notmatch $ngramStopRe) { $terms.Add($g) } }
         } else {
             $terms.Add($s)
         }
@@ -236,6 +246,26 @@ function Get-Cosine([double[]]$a, [double[]]$b) {
 
 $terms = Get-QueryTerms $Query ([bool]$UseAliases)
 
+# 神经元层 v3 主题实体词：查询中命中的领域别名键 + 展开值，用于实体门槛（抑制泛词把无关节点顶进锚点）
+$topicTerms = New-Object System.Collections.Generic.List[string]
+if ($UseAliases -and $Synonyms -and ($Synonyms.PSObject.Properties.Name -contains 'aliases') -and $Synonyms.aliases) {
+    $qlTopic = $Query.ToLower()
+    foreach ($grp in @($Synonyms.aliases.single, $Synonyms.aliases.phrase)) {
+        if (-not $grp) { continue }
+        foreach ($p in $grp.PSObject.Properties) {
+            $k = ([string]$p.Name).ToLower()
+            if ($k.Length -lt 2) { continue }
+            if ($qlTopic.Contains($k)) {
+                if (-not $topicTerms.Contains($k)) { $topicTerms.Add($k) }
+                foreach ($v in @($p.Value)) {
+                    $vl = ([string]$v).ToLower()
+                    if ($vl.Length -ge 2 -and -not $topicTerms.Contains($vl)) { $topicTerms.Add($vl) }
+                }
+            }
+        }
+    }
+}
+
 # 先读入全部文档，用于计算词项逆文档频率（IDF）
 $docs = @()
 foreach ($f in $files) {
@@ -255,12 +285,20 @@ foreach ($f in $files) {
     if ($raw -match '(?m)^\s*role:\s*([A-Za-z_-]+)\s*$') { $role = $Matches[1].Trim().ToLower() }
     if ($raw -match '(?m)^\s*aliases:\s*(.+)$') { $aliases = @($Matches[1] -split '[,，]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
     $body = $raw -replace '(?s)^---.*?---\s*', ''
-    # 只索引名称、描述和正文；frontmatter 的 node_type/metadata 等 schema 字段不参与匹配
-    $searchText = ($name + "`n" + $desc + "`n" + $body).ToLower()
+    # 关联/突触行只服务图结构，不参与词面检索，避免“（沟通方式）”“[[dev-environment]]”污染匹配
+    $bodyForSearch = (($body -split "`r?`n") | Where-Object {
+        ($_ -notmatch '^\s*[-*]?\s*(突触|synapses|关联|关系)\s*[:：]') -and
+        ($_ -notmatch '^\s*[-*]\s*(parent|contains|related|same_as|derived_from|leads_to|contradicts|supersedes)\s*[:：]')
+    }) -join "`n"
+    $aliasText = (@($aliases) -join ' ').ToLower()
+    # 只索引名称、描述、别名和正文（去掉关联行）；frontmatter 的 node_type/metadata 等 schema 字段不参与匹配
+    $searchText = ($name + "`n" + $desc + "`n" + $aliasText + "`n" + $bodyForSearch).ToLower()
     $wlen = [double]($name.Length * 3 + $desc.Length * 2 + $body.Length)
-    $lines = @($name, $desc) + @($body -split "`r?`n")
-    $docs += [pscustomobject]@{ File = $f; Raw = $raw; Name = $name; Desc = $desc; Owner = $owner; Role = $role; Aliases = $aliases; Body = $body; WLen = $wlen; SearchText = $searchText; Lines = $lines }
+    $lines = @($name, $desc) + @($bodyForSearch -split "`r?`n")
+    $docs += [pscustomobject]@{ File = $f; Raw = $raw; Name = $name; Desc = $desc; Owner = $owner; Role = $role; Aliases = $aliases; AliasText = $aliasText; Body = $body; WLen = $wlen; SearchText = $searchText; Lines = $lines; Rel = $f.FullName.Substring($mem.Length + 1) }
 }
+$docByNameAll = @{}
+foreach ($d in $docs) { if ($d.Name) { $docByNameAll[$d.Name.ToLower()] = $d } }
 
 # 树形索引软路由：解析 INDEX.md 行级描述，给命中行指向的节点加分（不剪枝）
 $indexBoost = @{}
@@ -317,6 +355,17 @@ foreach ($t in $terms) {
     foreach ($d in $docs) { if ($d.SearchText.Contains($t)) { $n++ } }
     $df[$t] = $n
 }
+# 只有至少一个主题实体词足够“稀有”（出现在少量节点里）时，才启用实体门槛；泛词查询不受影响
+$gateMaxDf = [Math]::Max(3, [Math]::Floor($docCount * 0.15))
+$strongTopic = @()
+if ($topicTerms.Count -gt 0) {
+    $strongTopic = @($topicTerms | Where-Object {
+        $tt = $_
+        $n = 0
+        foreach ($d in $docs) { if ($d.SearchText.Contains($tt)) { $n++ } }
+        ($n -gt 0 -and $n -le $gateMaxDf)
+    })
+}
 
 # 查询别名 -> 项目作用域（self-query / entity-linking 风格）
 $aliasOwners = @{}
@@ -369,6 +418,7 @@ foreach ($d in $docs) {
         if ($d.SearchText.Contains($t)) { $w += 1.0 }
         if ($d.Name.ToLower().Contains($t)) { $w += 2.0 }
         if ($d.Desc.ToLower().Contains($t)) { $w += 1.0 }
+        if ($d.AliasText -and $d.AliasText.Contains($t)) { $w += 1.5 }
         if ($w -gt 0) {
             $semantic += $w * $idf
             if (-not $matchedTerms.Contains($t)) { $matchedTerms.Add($t) }
@@ -417,6 +467,13 @@ foreach ($d in $docs) {
         $scopeBoostValue = $WeakScopeBoost
     }
 
+    # 稀有查询词覆盖数：用于锚点排序，避免“记忆/系统”这类泛词靠词频压过“演示/视频/风格”这类具体词
+    $specificMatches = 0
+    foreach ($t in $terms) {
+        if (-not $t) { continue }
+        if ($df.ContainsKey($t) -and $df[$t] -gt 0 -and $df[$t] -le $gateMaxDf -and $d.SearchText.Contains($t)) { $specificMatches++ }
+    }
+
     # 严格模式：多词查询要求至少两个词项在同一行共现；默认候选模式不做此过滤
     if ($Strict -and -not $NoLineGate -and @($terms).Count -ge 3 -and $maxLineMatches -lt 2) { continue }
 
@@ -457,6 +514,7 @@ foreach ($d in $docs) {
         Semantic       = [math]::Round($semanticValue, 2)
         MatchedCount   = $matchedTerms.Count
         MaxLineMatches = $maxLineMatches
+        SpecificMatches = $specificMatches
         Confidence     = $confidence
         Matched        = @($matchedTerms)
         Name           = $d.Name
@@ -509,6 +567,52 @@ if ($IndexCandidates -and $TreeBoost -and $indexBoost.Count -gt 0) {
 
 $allSorted = @($results | Sort-Object Score -Descending)
 $sorted = @($allSorted | Select-Object -First $Top)
+
+# ---- 神经元层 v3：锚点候选（词面/别名 + 实体门槛），图扩散只进补充通道 ----
+$anchorPool = @($allSorted)
+$entityGateActive = $false
+if ($NeuronV3 -and $EntityGate -and $topicTerms.Count -gt 0 -and $strongTopic.Count -gt 0) {
+    $gated = New-Object System.Collections.Generic.List[object]
+    foreach ($r in $anchorPool) {
+        $dd = $null
+        if ($docByNameAll.ContainsKey($r.Name.ToLower())) { $dd = $docByNameAll[$r.Name.ToLower()] }
+        if (-not $dd) { $gated.Add($r); continue }
+        $hitTopic = $false
+        foreach ($tt in $topicTerms) {
+            if ($dd.SearchText.Contains($tt)) { $hitTopic = $true; break }
+        }
+        if ($hitTopic) { $gated.Add($r) }
+    }
+    if ($gated.Count -gt 0) {
+        $anchorPool = $gated.ToArray()
+        $entityGateActive = $true
+    }
+}
+$anchorPool = @($anchorPool | Sort-Object -Property SpecificMatches, Score -Descending)
+$anchorSnapshot = @($anchorPool | Select-Object -First ([Math]::Max($AnchorTop, 5)))
+$maxAnchorScore = 1.0
+if ($anchorSnapshot.Count -gt 0 -and [double]$anchorSnapshot[0].Score -gt 0) { $maxAnchorScore = [double]$anchorSnapshot[0].Score }
+$anchorGap = 1.0
+if ($anchorSnapshot.Count -gt 1) {
+    $anchorGap = [math]::Round(([double]$anchorSnapshot[0].Score - [double]$anchorSnapshot[1].Score) / $maxAnchorScore, 3)
+}
+$anchors = New-Object System.Collections.Generic.List[object]
+foreach ($a in $anchorSnapshot) {
+    $anchors.Add([pscustomobject]@{
+        Name           = $a.Name
+        Path           = $a.Path
+        Score          = $a.Score
+        Match          = [math]::Round([double]$a.Score / $maxAnchorScore, 3)
+        MatchedCount   = $a.MatchedCount
+        MaxLineMatches = $a.MaxLineMatches
+        SpecificMatches = $a.SpecificMatches
+        Confidence     = $a.Confidence
+        Matched        = @($a.Matched)
+        Description    = $a.Description
+        Role           = $a.Role
+    })
+}
+$supplements = New-Object System.Collections.Generic.List[object]
 
 # 神经元启发层——解析每条记忆的 synapses/关联，做 1–2 跳扩散激活（按设计默认开启）
 if ($Graph -and $allSorted.Count -gt 0) {
@@ -607,6 +711,156 @@ if ($Graph -and $allSorted.Count -gt 0) {
                 }
             }
         } catch { }
+    }
+
+    # ---- v3：以锚点为重启点的 PPR，只产“补充候选”，不改锚点排名 ----
+    if ($NeuronV3 -and $anchors.Count -gt 0) {
+        $seedList = @($anchors | Select-Object -First ([Math]::Max(1, $AnchorTop)))
+        $seedNames = New-Object System.Collections.Generic.List[string]
+        $seedWeights = @{}
+        $sumSeedScore = 0.0
+        foreach ($s in $seedList) { $sumSeedScore += [double]$s.Score }
+        if ($sumSeedScore -le 0) { $sumSeedScore = 1.0 }
+        foreach ($s in $seedList) {
+            $sk = ([string]$s.Name).ToLower()
+            if (-not $docByName.ContainsKey($sk)) { continue }
+            if (-not $seedNames.Contains($sk)) {
+                $seedNames.Add($sk)
+                $seedWeights[$sk] = [double]$s.Score / $sumSeedScore
+            }
+        }
+
+        $typeMul = @{ 'same_as' = 0.9; 'parent' = 0.8; 'contains' = 0.8; 'related' = 0.6; 'derived_from' = 0.5; 'leads_to' = 0.5; 'caused_by' = 0.5; 'supersedes' = 0.2; 'contradicts' = 0.0 }
+        $adj = @{}
+        foreach ($src in @($edges.Keys)) {
+            $elist = New-Object System.Collections.Generic.List[object]
+            foreach ($e in $edges[$src]) {
+                if (-not $docByName.ContainsKey($e.Target)) { continue }
+                $mul = 0.6
+                if ($typeMul.ContainsKey($e.Type)) { $mul = [double]$typeMul[$e.Type] }
+                if ($mul -le 0) { continue }
+                $wEdge = [double]$e.Weight * $mul
+                if ($wEdge -gt 1.0) { $wEdge = 1.0 }
+                if ($wEdge -le 0) { continue }
+                $elist.Add([pscustomobject]@{ Target = $e.Target; Weight = $wEdge; Type = $e.Type })
+            }
+            if ($elist.Count -gt 0) { $adj[$src] = $elist }
+        }
+
+        if ($seedNames.Count -gt 0 -and $adj.Count -gt 0) {
+            $outSum = @{}
+            foreach ($k in @($adj.Keys)) {
+                $s = 0.0
+                foreach ($e in $adj[$k]) { $s += [double]$e.Weight }
+                $outSum[$k] = $s
+            }
+            $pNow = @{}
+            foreach ($sk in $seedNames) { $pNow[$sk] = [double]$seedWeights[$sk] }
+            for ($it = 0; $it -lt $PPRIterations; $it++) {
+                $pNext = @{}
+                foreach ($sk in $seedNames) { $pNext[$sk] = (1.0 - $PPRRestart) * [double]$seedWeights[$sk] }
+                foreach ($src in @($adj.Keys)) {
+                    $ps = 0.0
+                    if ($pNow.ContainsKey($src)) { $ps = [double]$pNow[$src] }
+                    if ($ps -le 0) { continue }
+                    $denom = [double]$outSum[$src]
+                    if ($denom -le 0) { continue }
+                    foreach ($e in $adj[$src]) {
+                        $add = $PPRRestart * $ps * ([double]$e.Weight / $denom)
+                        if (-not $pNext.ContainsKey($e.Target)) { $pNext[$e.Target] = 0.0 }
+                        $pNext[$e.Target] = [double]$pNext[$e.Target] + $add
+                    }
+                }
+                $pNow = $pNext
+            }
+
+            $seedSet = @{}
+            foreach ($sk in $seedNames) { $seedSet[$sk] = $true }
+            $seenSupp = @{}
+            foreach ($k in @($pNow.Keys)) {
+                if ($seedSet.ContainsKey($k)) { continue }
+                if (-not $docByName.ContainsKey($k)) { continue }
+                $act = [double]$pNow[$k]
+                if ($act -lt $SupplementMinActivation) { continue }
+                $via = ''
+                foreach ($sk in $seedNames) {
+                    if (-not $adj.ContainsKey($sk)) { continue }
+                    foreach ($e in $adj[$sk]) {
+                        if ($e.Target -eq $k) { $via = ("{0} --{1}--> {2}" -f $sk, $e.Type, $k); break }
+                    }
+                    if ($via) { break }
+                }
+                if (-not $via) { $via = 'ppr(2-hop)' }
+                $dd = $docByName[$k]
+                $conf = 'low'
+                if ($act -ge 0.25) { $conf = 'high' } elseif ($act -ge 0.1) { $conf = 'medium' }
+                $supplements.Add([pscustomobject]@{
+                    Name = $dd.Name; Path = $dd.Rel; Activation = [math]::Round($act, 3); Via = $via; Confidence = $conf; Role = $dd.Role; Description = $dd.Desc
+                })
+                $seenSupp[$k] = $true
+            }
+
+            # 项目级 hub 补充：锚点属于 projects\<name>\ 时，保证同项目 overview 进入补充池
+            foreach ($sk in $seedNames) {
+                $sd = $docByName[$sk]
+                if (-not $sd) { continue }
+                $rel = [string]$sd.File.FullName.Substring($mem.Length + 1)
+                $mProj = [regex]::Match($rel, '^projects\\([^\\]+)\\')
+                if (-not $mProj.Success) { continue }
+                $proj = $mProj.Groups[1].Value
+                $hub = $null
+                foreach ($d in $docs) {
+                    $drel = [string]$d.File.FullName.Substring($mem.Length + 1)
+                    if ($drel -ieq ("projects\{0}\overview.md" -f $proj)) { $hub = $d; break }
+                }
+                if (-not $hub) { continue }
+                $hk = $hub.Name.ToLower()
+                if (-not $seedSet.ContainsKey($hk) -and $docByName.ContainsKey($hk)) {
+                    $existing = @($supplements | Where-Object { $_.Name -ieq $hub.Name } | Select-Object -First 1)
+                    if ($existing.Count -gt 0) {
+                        if ([double]$existing[0].Activation -lt 0.25) {
+                            $existing[0].Activation = 0.25
+                            $existing[0].Via = ("{0} --project-overview--> {1}" -f $sk, $hk)
+                            $existing[0].Confidence = 'high'
+                        }
+                    } elseif (-not $seenSupp.ContainsKey($hk)) {
+                        $supplements.Add([pscustomobject]@{
+                            Name = $hub.Name; Path = $hub.Rel; Activation = 0.25; Via = ("{0} --project-overview--> {1}" -f $sk, $hk); Confidence = 'high'; Role = $hub.Role; Description = $hub.Desc
+                        })
+                    }
+                    $seenSupp[$hk] = $true
+                }
+
+                # 同项目兄弟节点（规则/历史/文档等）作为低权重补充，最多 2 个
+                $siblingCount = 0
+                foreach ($d in $docs) {
+                    if ($siblingCount -ge 2) { break }
+                    $drel = [string]$d.File.FullName.Substring($mem.Length + 1)
+                    $prefix = "projects\{0}\" -f $proj
+                    if (-not $drel.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                    $bk = $d.Name.ToLower()
+                    if ($seedSet.ContainsKey($bk) -and $bk -eq $hk) { continue }
+                    $existing = @($supplements | Where-Object { $_.Name -ieq $d.Name } | Select-Object -First 1)
+                    if ($existing.Count -gt 0) {
+                        if ([double]$existing[0].Activation -lt 0.12) {
+                            $existing[0].Activation = 0.12
+                            $existing[0].Via = ("{0} --project-sibling--> {1}" -f $sk, $bk)
+                            $existing[0].Confidence = 'medium'
+                        }
+                        $seenSupp[$bk] = $true
+                        continue
+                    }
+                    if ($seenSupp.ContainsKey($bk)) { continue }
+                    $supplements.Add([pscustomobject]@{
+                        Name = $d.Name; Path = $d.Rel; Activation = 0.12; Via = ("{0} --project-sibling--> {1}" -f $sk, $bk); Confidence = 'medium'; Role = $d.Role; Description = $d.Desc
+                    })
+                    $seenSupp[$bk] = $true
+                    $siblingCount++
+                }
+            }
+
+            $supplements = @($supplements | Sort-Object Activation -Descending | Select-Object -First $SupplementTop)
+        }
     }
 
     $scoreMap = @{}
@@ -754,9 +1008,39 @@ if ($Json) {
         query        = $Query
         context      = $ContextPath
         useAliases   = [bool]$UseAliases
+        termCount    = @($terms).Count
         scopeBoost   = $ScopeBoost
         scopePenalty = $ScopePenalty
         rolePrior    = $RolePrior
+        anchorGap    = $anchorGap
+        entityGate   = [bool]$entityGateActive
+        topicTerms   = @($topicTerms)
+        anchors = @($anchors | ForEach-Object {
+            [ordered]@{
+                name           = $_.Name
+                path           = $_.Path
+                score          = $_.Score
+                match          = $_.Match
+                matchedCount   = $_.MatchedCount
+                maxLineMatches = $_.MaxLineMatches
+                specificMatches = $_.SpecificMatches
+                confidence     = $_.Confidence
+                role           = $_.Role
+                matched        = @($_.Matched)
+                description    = $_.Description
+            }
+        })
+        supplements = @($supplements | ForEach-Object {
+            [ordered]@{
+                name        = $_.Name
+                path        = $_.Path
+                activation  = $_.Activation
+                via         = $_.Via
+                confidence  = $_.Confidence
+                role        = $_.Role
+                description = $_.Description
+            }
+        })
         results = @($sorted | ForEach-Object {
             $item = [ordered]@{
                 name         = $_.Name
@@ -765,6 +1049,7 @@ if ($Json) {
                 semantic       = $_.Semantic
                 matchedCount   = $_.MatchedCount
                 maxLineMatches = $_.MaxLineMatches
+                specificMatches = $_.SpecificMatches
                 confidence     = $_.Confidence
                 role           = $_.Role
                 scope          = [bool]($_.Scope)
@@ -816,6 +1101,12 @@ if (-not $NoLog) {
             rerank     = [bool]$Rerank
             elapsedMs  = $retrievalSw.ElapsedMilliseconds
             resultCount = @($sorted).Count
+            anchors    = @(if ($privateMode) { @() } else {
+                $anchors | ForEach-Object { [ordered]@{ name = $_.Name; path = $_.Path; score = $_.Score; match = $_.Match } }
+            })
+            supplements = @(if ($privateMode) { @() } else {
+                $supplements | ForEach-Object { [ordered]@{ name = $_.Name; path = $_.Path; activation = $_.Activation; via = $_.Via } }
+            })
             results    = @(if ($privateMode) { @() } else {
                 $sorted | ForEach-Object {
                     [ordered]@{ name = $_.Name; path = $_.Path; score = $_.Score; confidence = $_.Confidence }

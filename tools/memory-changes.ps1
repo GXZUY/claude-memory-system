@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Force -Path $logsDir | Out-Null
 $manifestPath = Join-Path $logsDir 'memory-manifest.json'
 
 $excludeDirs = @('sessions', 'backups', 'tools', 'archive', 'logs', 'quarantine')
-$skipNames = @('MEMORY.md', 'HANDOFF.md', 'LAST_SESSION.md', 'SCHEMA.md', 'GOVERNANCE.md', 'HEALTH.md', 'TEST-QUESTIONS.md', 'LINT-REPORT.md', 'RETRIEVAL-REPORT.md', 'RETENTION-REPORT.md', 'SENSITIVE-REPORT.md')
+$skipNames = @('MEMORY.md', 'HANDOFF.md', 'LAST_SESSION.md', 'SCHEMA.md', 'GOVERNANCE.md', 'HEALTH.md', 'TEST-QUESTIONS.md', 'LINT-REPORT.md', 'RETRIEVAL-REPORT.md', 'RETENTION-REPORT.md', 'SENSITIVE-REPORT.md', 'EVAL-REPORT.md')
 
 # 当前节点哈希（内容哈希，不用 mtime 判断）
 $current = @{}

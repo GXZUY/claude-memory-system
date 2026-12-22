@@ -4,14 +4,15 @@
 
 ```text
 查询
- │ 1. 归一化，拆词；同义词扩展（tools/memory-synonyms.json）
+ │ 1. 归一化，拆词；同义词 + 领域别名扩展（tools/memory-synonyms.json）
  │ 2. 扫描记忆节点（排除 index/meta/private/quarantine/archive）
- │ 3. 计算词项相关性（IDF 加权）
- │ 4. 加入先验、价值权重、软树路由
- │ 5. 可选：1–2 跳图扩散
- │ 6. 排序，输出 top-k + confidence
+ │ 3. 计算词项相关性（IDF 加权）+ 先验 + 价值权重 + 软树路由
+ │ 4. 实体门槛：查询命中领域别名键时，候选必须命中主题词
+ │ 5. 锚点排序：SpecificMatches（稀有词覆盖）优先，其次 Score
+ │ 6. 神经元补充：从锚点做 PPR/2 跳扩散（只补充，不参与锚点排名）
  ▼
-候选节点（name / path / score / confidence）
+锚点 top-k（name / path / score / match / confidence）
++ 神经元补充（name / path / activation / via / confidence）
 ```
 
 检索默认只给**候选**，不直接注入正文。低置信度结果必须回到文件验证；不确定就弃权。
@@ -54,7 +55,14 @@ score = semantic + 0.1 × prior + valueBoost + treeBoost + scopeBoost
 | `-Strict` | 关 | 多词查询要求至少 2 个词项在同一行共现 |
 | `-NoLineGate` | 关 | 关闭上述门控 |
 | `-MinRelevance` | 0 | custom 模式的语义分下限 |
-| `-Graph` | 开 | 图扩散 |
+| `-Graph` | 开 | 图扩散 / 神经元补充通道 |
+| `-NeuronV3` | 开 | 启用锚点 + 补充双通道 |
+| `-EntityGate` | 开 | 领域别名主题词实体门槛 |
+| `-AnchorTop` | 2 | PPR 种子取前几个锚点 |
+| `-SupplementTop` | 4 | 补充候选上限 |
+| `-SupplementMinActivation` | 0.05 | 补充激活下限 |
+| `-PPRRestart` | 0.5 | PPR 重启概率 |
+| `-PPRIterations` | 30 | PPR 迭代次数 |
 | `-GraphSeeds` | 8 | 作为扩散起点的 top 节点数 |
 | `-GraphHops` | 1 | 扩散跳数（1–2） |
 | `-GraphFanout` | 8 | 每个节点最多取多少条出边 |

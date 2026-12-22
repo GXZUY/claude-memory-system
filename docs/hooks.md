@@ -38,6 +38,22 @@ powershell -ExecutionPolicy Bypass -File install\install.ps1 -ShowSettings
 
 **不注入正文**，避免旧信息锚定和上下文膨胀。
 
+另外安装 `memory-archive-sweep.ps1`（SessionStart）：当前项目 48 小时内若有漏掉 SessionEnd 的普通会话，会静默补归档 1 个；跳过 `sdk-cli`、`agent-*`、15 分钟内活跃会话与超大 transcript，日志写入 `logs/archive-sweep.log`。启动时若 `autoMemoryEnabled=true` 且 `autoMemoryDirectory` 指向记忆根，`MEMORY.md` 已由 Claude Code auto memory 注入，SessionStart 钩子不再重复，避免首轮双份索引。
+
+## UserPromptSubmit
+
+`memory-candidates.ps1` 每次提问调用 `tools/memory-retrieve.ps1 -Top 3 -Json -UseAliases`，输出分两栏：
+
+- `[锚点]`：词面/别名 + 实体门槛 + `SpecificMatches` 稀有词覆盖排序，最多 3 条；门控 score≥7.5、match≥0.25、confidence=high、matchedCount≥2。
+- `[神经元补充]`：从锚点做 PPR/2 跳扩散（含项目 overview/sibling 规则），activation≥0.07，最多 4 条，带 `via` 关系路径；补充不参与锚点排名。
+
+私人模式、斜杠命令、过短文本跳过；每次检索写 `logs/retrieval-YYYY-MM-DD.jsonl`（含 anchors/supplements）。
+
+## PostToolUse
+
+- `memory-lint-guard.ps1`（matcher `Write|Edit`）在改到记忆目录下 `.md` 时自动运行 `memory-lint.ps1`，把节点数/错误/警告摘要注入上下文；非记忆文件、非 `.md`、私人模式不处理。
+- `memory-read-log.ps1`（matcher `Read`）只记录 `projects/environment/preferences/reference/runbooks` 下节点被实际 Read 的事件到 `logs/read-YYYY-MM-DD.jsonl`；`memory-hebbian.ps1` 以真实阅读共激活为主（权重 1.0），检索结果共现仅 0.2。
+
 ## SessionEnd
 
 - 输入：stdin 的 JSON，包含 `transcript_path` 和 `session_id`；缺失时回退到 `%USERPROFILE%\.claude\projects` 下最新的 `.jsonl`。
@@ -102,12 +118,17 @@ metadata:
 | 备份 | 24h | `backup-memory.ps1`（保留 10 份，默认不含 sessions） |
 | Lint | 7 天 | `memory-lint.ps1` |
 | 检索报告 | 7 天（有日志时） | `memory-retrieval-report.ps1` |
-| Hebbian | 7 天（有日志时） | `memory-hebbian.ps1` |
+| Hebbian | 7 天（有日志时） | `memory-hebbian.ps1`（真实阅读共激活 1.0 + 检索共现 0.2，边权按天衰减） |
 | 保留分 | 7 天 | `memory-retention.ps1`（默认只出报告；`.auto-archive` 才自动 Apply） |
+| 检索评估 | 7 天 | `memory-eval-report.ps1`（holdout + sealed2，`-UseAliases`，写 `EVAL-REPORT.md` 与 `logs/eval-history.jsonl`） |
 | 变更审计 | 每次 | `memory-changes.ps1` |
 | 敏感扫描 | 7 天 | `memory-scan-sensitive.ps1` |
 
 结果写入 `HEALTH.md` 的「维护」行。`-SkipMaintenance` 可跳过。
+
+## PreCompact
+
+`pre-compact.ps1` 的 stdout 作为压缩摘要指令，输出 HANDOFF 活跃段，减少压缩后丢失交接上下文。
 
 ## 私人模式
 

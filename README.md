@@ -129,11 +129,15 @@ On top of the tree and graph sits a **neuron-inspired layer**: nodes are memory 
 | Module | Script(s) | What it does |
 |---|---|---|
 | Session injection | `hooks/session-start.ps1` | Emits `[MEMORY-HOOK v1]` and injects the index plus handoff status |
+| Retrieval hook | `hooks/memory-candidates.ps1` | Injects up to 3 gated anchors plus neuron supplements (PPR/2-hop, with `via` paths) per prompt |
+| Write guard | `hooks/memory-lint-guard.ps1` | Runs lint after memory Markdown edits and injects the result |
+| Read learning | `hooks/memory-read-log.ps1` | Logs actual memory-node Read events; Hebbian learning uses real reads (1.0) over retrieval overlap (0.2) |
+| Archive sweep | `hooks/memory-archive-sweep.ps1` | Backfills a missed current-project session at SessionStart |
 | Session archiving | `hooks/session-end.ps1` | Archive v2: user/assistant/tool_use/tool_result, model and token stats; private mode stores metadata only |
-| Retrieval | `tools/memory-retrieve.ps1` | IDF-weighted term scoring + priors + value weights + graph diffusion + soft tree routing, with confidence |
-| Evaluation | `tools/memory-eval.ps1` | Top-k and MRR evaluation on dev/hold-out sets |
+| Retrieval | `tools/memory-retrieve.ps1` | IDF-weighted terms + aliases + entity gate + specific-term anchor ranking + priors + value weights + soft tree routing; emits `anchors` and `supplements` |
+| Evaluation | `tools/memory-eval.ps1`, `tools/memory-eval-anchor.ps1` | Top-k/MRR evaluation plus end-to-end anchor/supplement/negative checks |
 | Maintenance | `backup-memory.ps1`, `memory-lint.ps1`, `memory-changes.ps1` | Backup, broken-link/oversized-index checks, SHA256 change audit |
-| Consolidation | `memory-consolidate.ps1`, `memory-hebbian.ps1`, `memory-retention.ps1` | Node merging, co-activation learning, retention scores and soft archiving |
+| Consolidation | `memory-consolidate.ps1`, `memory-hebbian.ps1`, `memory-retention.ps1`, `memory-link.ps1`, `memory-distill.ps1` | Node merging, read-based co-activation learning, retention/archiving, write-time link suggestions, hub distillation proposals |
 | Governance | `memory-forget.ps1`, `memory-private.ps1`, `memory-quarantine.ps1`, `memory-scan-sensitive.ps1`, `memory-export.ps1` | Cascading deletion, private mode, quarantine, sensitive scanning, export |
 | Reporting | `memory-retrieval-report.ps1` | Hot nodes, low-confidence queries, similar node pairs, stale nodes |
 
@@ -165,9 +169,9 @@ Design docs and algorithms are platform-agnostic. A port should start with `sess
 
 Evaluation is part of the repo, not an afterthought.
 
-- Current development baseline (30 cases, 2026-12-04): **top-1 23/30, top-2 26/30, MRR 0.839**.
-- Held-out sealed6, evaluated once: **top-1 19/20, top-2 20/20, MRR 0.975**; hard negatives 8/8, ordinary negatives 2/5.
-- The commonly cited 29/30 predates a corpus expansion and is not directly comparable. The drop comes from corpus drift — the same ports/accounts now appear in several project nodes — not from a retrieval regression.
+- 2026-12-21 corpus/description fixes: dev holdout **30/30**, sealed2 **20/20** (both tuned; top-2/MRR 1.000), cases 19/19.
+- Untuned checks: sealed6 re-run **18/20** (was 19/20); newly created sealed7 evaluated once at **20/20** (top-2/MRR 1.000).
+- The 2026-12-04 baseline was 23/30 and 14/20; the recovery came from node description/keyword fixes, not scorer changes. The commonly cited 29/30 predates corpus expansion and is not directly comparable.
 - Experimental local `bge-m3` reranking did not help and is disabled by default.
 
 Full protocol, numbers, and reproduction commands: [docs/evaluation.md](docs/evaluation.md).
@@ -205,7 +209,7 @@ See [SECURITY.md](SECURITY.md) for the security boundary and reporting process.
 
 - PowerShell implementation, currently Windows-first; cross-platform support requires rewriting hooks and path logic.
 - Retrieval is an explainable term + prior + graph score, not a vector database; re-evaluate at a much larger scale.
-- `SessionEnd` depends on Claude Code exiting normally; a hard kill may skip archiving.
+- `SessionEnd` depends on Claude Code exiting normally; the SessionStart archive sweep backfills one missed current-project session within 48 hours.
 - Local embedding reranking is experimental and disabled by default.
 - The `terminals` field is reserved but not yet used by any node.
 

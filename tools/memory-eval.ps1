@@ -1,4 +1,4 @@
-﻿param(
+param(
     [int]$Top = 3,
     [string]$CasesFile = '',
     [ValidateSet('custom', 'bm25')][string]$Scorer = 'custom',

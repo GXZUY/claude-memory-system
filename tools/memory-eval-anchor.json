@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "example-project",
+      "query": "示例项目节点格式",
+      "expectAnchors": ["example-project-overview"],
+      "expectSupplements": [],
+      "negative": false
+    },
+    {
+      "id": "negative-poem",
+      "query": "写一首关于秋天的诗",
+      "expectAnchors": [],
+      "expectSupplements": [],
+      "negative": true
+    }
+  ]
+}

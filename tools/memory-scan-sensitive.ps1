@@ -20,7 +20,7 @@ foreach ($f in (Get-ChildItem -LiteralPath $mem -Recurse -File -Filter '*.md' -E
     $top = ($rel -split '\\')[0]
     if ($excludeDirs -contains $top) { continue }
     if ($top -eq 'quarantine' -and -not $IncludeQuarantine) { continue }
-    if ($f.Name -in @('LINT-REPORT.md', 'RETRIEVAL-REPORT.md', 'RETENTION-REPORT.md', 'SENSITIVE-REPORT.md')) { continue }
+    if ($f.Name -in @('LINT-REPORT.md', 'RETRIEVAL-REPORT.md', 'RETENTION-REPORT.md', 'SENSITIVE-REPORT.md', 'EVAL-REPORT.md')) { continue }
     $lines = Get-Content -LiteralPath $f.FullName -Encoding UTF8 -ErrorAction SilentlyContinue
     for ($i = 0; $i -lt $lines.Count; $i++) {
         foreach ($p in $patterns) {
