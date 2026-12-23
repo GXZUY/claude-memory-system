@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File install\install.ps1 -ShowSettings
 
 ## PostToolUse
 
-- `memory-lint-guard.ps1`（matcher `Write|Edit`）在改到记忆目录下 `.md` 时自动运行 `memory-lint.ps1`，把节点数/错误/警告摘要注入上下文；非记忆文件、非 `.md`、私人模式不处理。
+- `memory-lint-guard.ps1`（matcher `Write|Edit`）在改到记忆目录下 `.md` 时自动运行 `memory-lint.ps1`，把节点数/错误/警告摘要注入上下文；随后对记忆节点运行 `memory-link.ps1`，附最多 3 条 DryRun 接线建议（parent / related / supersedes）；非记忆文件、非 `.md`、私人模式不处理。
 - `memory-read-log.ps1`（matcher `Read`）只记录 `projects/environment/preferences/reference/runbooks` 下节点被实际 Read 的事件到 `logs/read-YYYY-MM-DD.jsonl`；`memory-hebbian.ps1` 以真实阅读共激活为主（权重 1.0），检索结果共现仅 0.2。
 
 ## SessionEnd

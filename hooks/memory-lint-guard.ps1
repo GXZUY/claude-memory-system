@@ -50,6 +50,25 @@ foreach ($w in @($errs + $warns)) {
     $out.Add($w)
     $n++
 }
+
+# 写入期接线建议（DryRun）：复用 memory-link.ps1，只对记忆节点（非 INDEX/报告类）执行
+$leaf = [IO.Path]::GetFileName($full)
+if ($leaf -notmatch '^(INDEX|HANDOFF|LAST_SESSION|SCHEMA|GOVERNANCE|HEALTH|TEST-QUESTIONS|.*REPORT)\.md$') {
+    $linkScript = Join-Path $MemoryRoot 'tools\memory-link.ps1'
+    if (Test-Path -LiteralPath $linkScript) {
+        try {
+            $lj = & $linkScript -Path $full -Root $MemoryRoot -MaxSuggestions 3 -Json | Out-String
+            if ($lj) {
+                $lo = $lj | ConvertFrom-Json
+                $sug = @($lo.suggestions)
+                if ($sug.Count -gt 0) {
+                    $parts = @($sug | ForEach-Object { '{0}: [[{1}]] {2} — {3}' -f $_.type, $_.name, $_.score, $_.reason })
+                    $out.Add('[接线建议 DryRun] ' + ($parts -join ' ; '))
+                }
+            }
+        } catch { }
+    }
+}
 $ctx = $out -join ' // '
 if ($ctx.Length -gt 1500) { $ctx = $ctx.Substring(0, 1500) + ' …' }
 

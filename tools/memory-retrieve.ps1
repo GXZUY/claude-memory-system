@@ -300,6 +300,28 @@ foreach ($f in $files) {
 $docByNameAll = @{}
 foreach ($d in $docs) { if ($d.Name) { $docByNameAll[$d.Name.ToLower()] = $d } }
 
+# v3.1 时效/冲突：解析 supersedes（旧节点 -> 新节点）与 contradicts（双向标记）
+$supersededBy = @{}
+$contradictMap = @{}
+foreach ($d in $docs) {
+    if (-not $d.Name) { continue }
+    $dn = $d.Name.ToLower()
+    foreach ($m in [regex]::Matches([string]$d.Raw, '(?im)^\s*[-*]?\s*supersedes\s*[:：]\s*\[\[([^\]]+)\]\]')) {
+        $t = $m.Groups[1].Value.Trim().ToLower()
+        if ($t -and $t -ne $dn) { $supersededBy[$t] = $d.Name }
+    }
+    foreach ($m in [regex]::Matches([string]$d.Raw, '(?im)^\s*[-*]?\s*contradicts\s*[:：]\s*\[\[([^\]]+)\]\]')) {
+        $t = $m.Groups[1].Value.Trim()
+        if (-not $t) { continue }
+        $tl = $t.ToLower()
+        if ($tl -eq $dn) { continue }
+        if (-not $contradictMap.ContainsKey($dn)) { $contradictMap[$dn] = New-Object System.Collections.Generic.List[string] }
+        if (-not $contradictMap[$dn].Contains($t)) { $contradictMap[$dn].Add($t) }
+        if (-not $contradictMap.ContainsKey($tl)) { $contradictMap[$tl] = New-Object System.Collections.Generic.List[string] }
+        if (-not $contradictMap[$tl].Contains($d.Name)) { $contradictMap[$tl].Add($d.Name) }
+    }
+}
+
 # 树形索引软路由：解析 INDEX.md 行级描述，给命中行指向的节点加分（不剪枝）
 $indexBoost = @{}
 if ($TreeBoost) {
@@ -601,6 +623,10 @@ if ($NeuronV3 -and $EntityGate -and $topicTerms.Count -gt 0 -and $strongTopic.Co
         $entityGateActive = $true
     }
 }
+if ($supersededBy.Count -gt 0) {
+    # 已被取代的节点不进入锚点（仍可在 results 里以低分+supersededBy 标记出现）
+    $anchorPool = @($anchorPool | Where-Object { -not $supersededBy.ContainsKey(([string]$_.Name).ToLower()) })
+}
 $anchorPool = @($anchorPool | Sort-Object -Property LatinTitleMatches, LatinMatches, TitleDescMatches, SpecificMatches, Score -Descending)
 $anchorSnapshot = @($anchorPool | Select-Object -First ([Math]::Max($AnchorTop, 5)))
 $maxAnchorScore = 0.0
@@ -796,6 +822,7 @@ if ($Graph -and $allSorted.Count -gt 0) {
             $seenSupp = @{}
             foreach ($k in @($pNow.Keys)) {
                 if ($seedSet.ContainsKey($k)) { continue }
+                if ($supersededBy.ContainsKey($k)) { continue }
                 if (-not $docByName.ContainsKey($k)) { continue }
                 $act = [double]$pNow[$k]
                 if ($act -lt $SupplementMinActivation) { continue }
@@ -857,6 +884,7 @@ if ($Graph -and $allSorted.Count -gt 0) {
                     if (-not $drel.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
                     $bk = $d.Name.ToLower()
                     if ($seedSet.ContainsKey($bk) -and $bk -eq $hk) { continue }
+                    if ($supersededBy.ContainsKey($bk)) { continue }
                     $existing = @($supplements | Where-Object { $_.Name -ieq $d.Name } | Select-Object -First 1)
                     if ($existing.Count -gt 0) {
                         if ([double]$existing[0].Activation -lt 0.12) {
@@ -962,6 +990,18 @@ if ($Graph -and $allSorted.Count -gt 0) {
         }
     }
 
+    $allSorted = @($results | Sort-Object Score -Descending)
+    $sorted = @($allSorted | Select-Object -First $Top)
+}
+
+# v3.1 时效/冲突：superseded 结果降权（在 results JSON 里用 supersededBy/contradicts 字段标注）
+if ($supersededBy.Count -gt 0) {
+    foreach ($r in $results) {
+        $rk = ([string]$r.Name).ToLower()
+        if ($supersededBy.ContainsKey($rk)) {
+            $r.Score = [math]::Round([double]$r.Score * 0.35, 2)
+        }
+    }
     $allSorted = @($results | Sort-Object Score -Descending)
     $sorted = @($allSorted | Select-Object -First $Top)
 }
@@ -1080,6 +1120,8 @@ if ($Json) {
                 scopePenalty   = $_.ScopePenalty
                 rolePrior      = $_.RolePrior
                 matched        = @($_.Matched)
+                supersededBy   = [string]$(if ($supersededBy.ContainsKey(([string]$_.Name).ToLower())) { $supersededBy[([string]$_.Name).ToLower()] } else { '' })
+                contradicts    = @(if ($contradictMap.ContainsKey(([string]$_.Name).ToLower())) { $contradictMap[([string]$_.Name).ToLower()] } else { @() })
                 description  = $_.Description
             }
             if ($Rerank) {

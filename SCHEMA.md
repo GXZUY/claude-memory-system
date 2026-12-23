@@ -68,3 +68,6 @@ metadata:
 会话归档 v2（`hooks/session-end.ps1`）：记录 user/assistant/tool_use/tool_result、模型与 token 统计；私人模式下只归档元数据；写入使用命名互斥锁；每 24h 自动备份、每 7 天自动 lint、每 7 天自动生成检索报告（备份保留 10 份）。每次 SessionEnd 运行变更审计：`logs/memory-manifest.json` 存 SHA256 基线，差异写 `logs/memory-changes-YYYY-MM-DD.jsonl`。
 
 检索日志：`logs/retrieval-YYYY-MM-DD.jsonl`（脱敏、私人模式隐藏查询、保留 30 天）；`tools/memory-retrieval-report.ps1` 汇总为 `RETRIEVAL-REPORT.md`，包含热门节点、低置信度查询、相似节点对、过期节点等巩固候选。`tools/memory-hebbian.ps1` 从日志学习共激活权重，写入 `synapses-learned.json`；`-Graph` 会合并该 sidecar（默认开启）。`tools/memory-retention.ps1` 按 `R=e^(−t/S)` 计算保留分，写入 `retention.json` 并输出 `RETENTION-REPORT.md`；`-Apply` 才软归档，安全条件下跳过 pin/environment/runbooks。
+
+
+2026-12-23 时效/冲突：`supersedes` 指向的旧节点不进锚点/补充，results 乘 0.35 降权并输出 `supersededBy`；`contradicts` 视为双向、输出 `contradicts` 字段，不参与正激活、不自动裁决；`memory-link.ps1` 在旧节点已标 superseded/archived、日期更早且相似 ≥0.35 时建议 `supersedes`；PostToolUse lint 钩子随后附最多 3 条 DryRun 接线建议。

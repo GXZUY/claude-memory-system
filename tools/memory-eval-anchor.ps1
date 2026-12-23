@@ -35,6 +35,7 @@ foreach ($case in @($data.cases)) {
     $suppNames = @($supps | ForEach-Object { $_.name }) -join ' | '
     $okAnchor = $true
     $okSupp = $true
+    $okForbid = $true
     if ([bool]$case.negative) {
         $negTotal++
         $okAnchor = ($anchors.Count -eq 0)
@@ -42,7 +43,8 @@ foreach ($case in @($data.cases)) {
     } else {
         $okAnchor = $false
         foreach ($exp in @($case.expectAnchors)) { if (Match-Node $anchors $exp) { $okAnchor = $true; break } }
-        if ($okAnchor) { $anchorHit++ }
+        foreach ($bad in @($case.forbidAnchors)) { if (Match-Node $anchors $bad) { $okForbid = $false; break } }
+        if ($okAnchor -and $okForbid) { $anchorHit++ }
         $exps = @($case.expectSupplements)
         if ($exps.Count -gt 0) {
             $suppNeed++
@@ -55,9 +57,9 @@ foreach ($case in @($data.cases)) {
         Query = $case.query
         Anchors = $anchorNames
         Supplements = $suppNames
-        AnchorOK = if ([bool]$case.negative) { $okAnchor } else { $okAnchor }
+        AnchorOK = ($okAnchor -and $okForbid)
         SuppOK = if ($suppNeed -gt 0 -and @($case.expectSupplements).Count -gt 0) { $okSupp } else { $true }
-        Pass = ($okAnchor -and $okSupp)
+        Pass = ($okAnchor -and $okForbid -and $okSupp)
     }
 }
 

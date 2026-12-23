@@ -48,6 +48,12 @@ v3 把“图扩散”从检索加分拆成独立补充通道：
 
 旧的 1–2 跳加分逻辑仍保留在 `-Graph` 兼容路径中，但钩子注入使用 v3 的 `anchors` / `supplements`。
 
+## v3.1（2026-12-23）：时效 / 冲突
+
+- 节点写 `- supersedes: [[旧节点]]` 后：旧节点不进入锚点与补充，results 里降权（×0.35）并带 `supersededBy` 字段。
+- 节点写 `- contradicts: [[另一节点]]` 后：视为双向，results 里带 `contradicts` 字段；不改变排名、不做自动裁决。
+- 写入期 `memory-link.ps1` 在旧节点已标 `superseded/archived`、日期更早且相似 ≥0.35 时给出 `supersedes` 建议（DryRun，人工确认）；PostToolUse 钩子自动附最多 3 条建议。
+
 ## 激活算法
 
 ### 1. 种子

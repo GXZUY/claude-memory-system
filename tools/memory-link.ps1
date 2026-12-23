@@ -27,6 +27,14 @@ function Get-Aliases([string]$raw) {
 function Get-Body([string]$raw) {
     return ($raw -replace '(?s)^---.*?---\s*', '')
 }
+function Get-NodeDate([string]$raw) {
+    if ($raw -match '(?m)^-\s*日期[：:]\s*(\d{4}-\d{2}-\d{2})') { return $Matches[1] }
+    return ''
+}
+function Get-NodeStatus([string]$raw) {
+    if ($raw -match '(?m)^-\s*状态[：:]\s*(.+)$') { return $Matches[1].Trim() }
+    return ''
+}
 function Get-Tokens([string]$s) {
     $n = [regex]::Replace($s.ToLower(), '[^a-z0-9一-鿿]', '')
     $set = New-Object System.Collections.Generic.HashSet[string]
@@ -56,6 +64,7 @@ if (-not $targetName) { throw "目标缺少 frontmatter name：$targetRel" }
 $targetDesc = Get-Desc $targetRaw
 $targetAliases = @(Get-Aliases $targetRaw)
 $targetBody = Get-Body $targetRaw
+$targetDate = Get-NodeDate $targetRaw
 $targetTokens = Get-Tokens ($targetName + ' ' + $targetDesc + ' ' + ($targetAliases -join ' ') + ' ' + $targetBody.Substring(0, [Math]::Min(2000, $targetBody.Length)))
 
 $docs = @()
@@ -74,7 +83,7 @@ foreach ($d in @('projects', 'environment', 'preferences', 'reference', 'runbook
         $aliases = @(Get-Aliases $raw)
         $body = Get-Body $raw
         $tokens = Get-Tokens ($name + ' ' + $desc + ' ' + ($aliases -join ' ') + ' ' + $body.Substring(0, [Math]::Min(2000, $body.Length)))
-        $docs += [pscustomobject]@{ Name = $name; Desc = $desc; Aliases = $aliases; Tokens = $tokens; Rel = $f.FullName.Substring($mem.Length + 1) }
+        $docs += [pscustomobject]@{ Name = $name; Desc = $desc; Aliases = $aliases; Tokens = $tokens; Rel = $f.FullName.Substring($mem.Length + 1); Date = (Get-NodeDate $raw); Status = (Get-NodeStatus $raw) }
     }
 }
 
@@ -99,7 +108,13 @@ foreach ($d in $docs) {
             if (($d.Desc -and $d.Desc.Contains($a)) -or (($d.Aliases -join ' ').Contains($a))) { $reason = '共享别名：' + $a; break }
         }
     }
-    $suggestions.Add([pscustomobject]@{ Type = 'related'; Name = $d.Name; Rel = $d.Rel; Score = [math]::Round($sim, 3); Reason = $reason })
+    $sugType = 'related'
+    # 同主题高相似 + 目标日期更新 + 旧节点已被标 superseded/archived：建议 supersedes（仅建议，人工确认）
+    if ($targetDate -and $d.Date -and ($d.Date -lt $targetDate) -and $sim -ge 0.35 -and ($d.Status -match '(?i)superseded|archived|已取代|已废弃|作废')) {
+        $sugType = 'supersedes'
+        $reason = ('同主题高相似，旧节点日期较早（' + $d.Date + ' < ' + $targetDate + '）且已标旧：若旧内容已过时可用 supersedes')
+    }
+    $suggestions.Add([pscustomobject]@{ Type = $sugType; Name = $d.Name; Rel = $d.Rel; Score = [math]::Round($sim, 3); Reason = $reason })
 }
 
 $top = @($suggestions | Sort-Object Score -Descending | Select-Object -First $MaxSuggestions)
