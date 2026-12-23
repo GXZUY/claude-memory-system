@@ -818,6 +818,7 @@ if ($Graph -and $allSorted.Count -gt 0) {
             }
 
             # 项目级 hub 补充：锚点属于 projects\<name>\ 时，保证同项目 overview 进入补充池
+            $siblingCount = 0
             foreach ($sk in $seedNames) {
                 $sd = $docByName[$sk]
                 if (-not $sd) { continue }
@@ -848,8 +849,7 @@ if ($Graph -and $allSorted.Count -gt 0) {
                     $seenSupp[$hk] = $true
                 }
 
-                # 同项目兄弟节点（规则/历史/文档等）作为低权重补充，最多 2 个
-                $siblingCount = 0
+                # 同项目兄弟节点（规则/历史/文档等）作为低权重补充，最多 2 个（跨锚点合计）
                 foreach ($d in $docs) {
                     if ($siblingCount -ge 2) { break }
                     $drel = [string]$d.File.FullName.Substring($mem.Length + 1)

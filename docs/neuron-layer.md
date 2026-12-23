@@ -42,7 +42,7 @@ v3 把“图扩散”从检索加分拆成独立补充通道：
 
 1. 先用词面/别名 + 实体门槛 + 锚点排序（`LatinTitleMatches → TitleDescMatches → SpecificMatches → Score`）确定 1–3 个**锚点**；锚点负责精度。
 2. 再从锚点做 Personalized PageRank（`-PPRRestart 0.5`，30 次迭代）或 2 跳扩散，按边类型加权（`same_as` 0.9、`parent/contains` 0.8、`related` 0.6、`derived_from/leads_to` 0.5、`supersedes` 0.2、`contradicts` 0）；补充负责召回。
-3. 补充不参与锚点评分，只输出 `name/path/activation/via`；项目锚点会强制带同项目 `overview`，并可带 1–2 个 sibling。
+3. 补充不参与锚点评分，只输出 `name/path/activation/via`；项目锚点会强制带同项目 `overview`，sibling 补充跨锚点合计最多 2 个。
 4. 真实 Read 事件写入 `logs/read-*.jsonl`，Hebbian 以真实阅读共激活为主（1.0），检索共现仅 0.2；边权按天衰减。
 5. 写入期可用 `tools/memory-link.ps1` 生成 parent/related 建议；巩固期可用 `tools/memory-distill.ps1` 找枢纽并出摘要/合并候选（均 DryRun）。
 
